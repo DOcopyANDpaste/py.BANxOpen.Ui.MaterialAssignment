@@ -3,6 +3,7 @@ writes these to the blocks as they are."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -27,6 +28,8 @@ from banxopen.ui_material_assignment.pending import (
 )
 from banxopen.ui_material_assignment.session import AssignmentSession, MaterialPick, same_name
 from banxopen.ui_material_assignment.text import UiText
+
+_log = logging.getLogger(__name__)
 
 Column = tuple[int, str, int]
 """(id, title, width)."""
@@ -289,6 +292,14 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
         state = None
         if not group.is_unassigned:
             state = CHECKED if same_name(group.material_label, session.part_preferred) else UNCHECKED
+        _log.warning(
+            "TRACE preferred: row '%s' bodies=%d state=%s warning=%s (part_preferred=%r)",
+            group.material_label,
+            group.assignment_count,
+            state,
+            on_no_body,
+            session.part_preferred,
+        )
         rows.append(TreeRow(group.material_label, group, columns, tuple(children), state, warning=on_no_body))
     return tuple(rows)
 
