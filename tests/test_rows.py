@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from banxopen.foundation import BodyKind
+from banxopen.foundation.ui import CHECKED, UNCHECKED
 from banxopen.materials import DisplayMaterial, MaterialId
 from banxopen.sheetmetal import SheetMetalRowFilter
 from banxopen.ui_material_assignment.rows import (
@@ -153,8 +154,43 @@ def test_a_body_apply_left_behind_shows_why():
     [entry] = pending_rows(s)
 
     assert entry.children[0].columns[PendingColumn.STATUS] == "Not applied — refused"
-    [group] = assignment_rows(s)
+    # Steel, the part's preferred material, is on no body and so has its own row first.
+    _, group = assignment_rows(s)
     assert group.children[0].columns[AssignmentColumn.PENDING] == "→ Steel (not applied)"
+
+
+def test_the_preferred_material_on_no_body_has_its_own_checked_warning_row_first():
+    w = world([body("b1")], library(PLAIN, STEEL), assignments=[assigned("b1", "Steel")], preferred="Unobtainium")
+    s = opened(w)
+
+    preferred, steel = assignment_rows(s)
+
+    assert preferred.text == "Unobtainium"
+    assert preferred.state == CHECKED and preferred.warning
+    assert preferred.children == ()
+    assert preferred.columns[AssignmentColumn.COUNT] == s.text.preferred_on_no_body
+    assert steel.state == UNCHECKED and not steel.warning
+
+
+def test_the_preferred_material_on_a_body_gets_no_extra_row():
+    w = world([body("b1")], library(PLAIN, STEEL), assignments=[assigned("b1", "Steel")], preferred="steel")
+    s = opened(w)
+
+    [steel] = assignment_rows(s)
+
+    assert steel.text == "Steel" and steel.state == CHECKED and not steel.warning
+
+
+def test_select_bodies_is_disabled_on_the_preferred_material_on_no_body():
+    s = opened(world([body("b1")], library(PLAIN, STEEL), preferred="Unobtainium"))
+    [preferred] = [g for g in assignment_groups(s) if g.material_label == "Unobtainium"]
+
+    enabled = {i.id: i.enabled for i in assignment_menu(s, preferred)}
+
+    assert not enabled[AssignmentMenu.SELECT_BODIES]
+    assert not enabled[AssignmentMenu.ADD_TO_BODY_SELECTION]
+    assert not enabled[AssignmentMenu.REMOVE_MATERIAL]
+    assert not enabled[AssignmentMenu.SET_PREFERRED]  # Remove as preferred: it is the part's own value
 
 
 def test_a_sheet_metal_entry_is_named_with_its_row():

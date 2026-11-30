@@ -99,6 +99,8 @@ class UiText:
 
     # ---- Preferred material ----
 
+    preferred_on_no_body = "0 (on no body)"
+    """The current-assignment tree's Bodies column on the part's preferred material when no body carries it."""
     kind_preferred = "Preferred"
     """The pending tree's Kind column on the preferred-material entry."""
 

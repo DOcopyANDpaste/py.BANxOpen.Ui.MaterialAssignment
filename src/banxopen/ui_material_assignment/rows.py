@@ -226,7 +226,8 @@ def property_rows(material: Material, text: UiText) -> tuple[TreeRow[MaterialPro
 
 def assignment_groups(session: AssignmentSession) -> tuple[AssignmentRowRef, ...]:
     """One group per material name in use (case-insensitive, first spelling met), bodies by name; the part's preferred
-    material first, the unassigned group last, the rest by name."""
+    material first, the unassigned group last, the rest by name. The preferred material is a part-level value, so it
+    has a group even when no body carries it (no bodies, a count of 0)."""
     text = session.text
     by_id = {b.id: b for b in session.bodies}
     groups: dict[str, tuple[str, list[MaterialId | None], list[BodyId]]] = {}
@@ -242,6 +243,9 @@ def assignment_groups(session: AssignmentSession) -> tuple[AssignmentRowRef, ...
         unassigned = resolved_id is None and label == text.unassigned
         result.append(AssignmentRowRef(label, resolved_id, tuple(bodies), None, unassigned, len(ids)))
     preferred = session.part_preferred
+    on_a_body = any(not r.is_unassigned and same_name(r.material_label, preferred) for r in result)
+    if preferred is not None and not on_a_body:
+        result.append(AssignmentRowRef(preferred, None, (), None, False, 0))
 
     def key(r: AssignmentRowRef) -> tuple[bool, bool, str]:
         is_preferred = not r.is_unassigned and same_name(r.material_label, preferred)
@@ -260,7 +264,9 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
     rows: list[TreeRow[AssignmentRowRef]] = []
     for group in assignment_groups(session):
         count = sum(1 for b in group.bodies if b.id in pending)
-        columns = {AssignmentColumn.COUNT: str(group.assignment_count)}
+        # The part's preferred material on no body: allowed, but not recommended, so always flagged.
+        on_no_body = not group.is_unassigned and group.assignment_count == 0
+        columns = {AssignmentColumn.COUNT: text.preferred_on_no_body if on_no_body else str(group.assignment_count)}
         if count:
             columns[AssignmentColumn.PENDING] = text.group_pending_count(count)
         if session.show_grade_column:
@@ -283,7 +289,7 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
         state = None
         if not group.is_unassigned:
             state = CHECKED if same_name(group.material_label, session.part_preferred) else UNCHECKED
-        rows.append(TreeRow(group.material_label, group, columns, tuple(children), state))
+        rows.append(TreeRow(group.material_label, group, columns, tuple(children), state, warning=on_no_body))
     return tuple(rows)
 
 
@@ -500,7 +506,7 @@ def assignment_menu(session: AssignmentSession, clicked: AssignmentRowRef | None
         (a := session.assignments.get(b.id)) is not None and a.material_name is not None for b in clicked.bodies
     )
     return (
-        MenuItem(AssignmentMenu.SELECT_BODIES, text.menu_select_bodies),
+        MenuItem(AssignmentMenu.SELECT_BODIES, text.menu_select_bodies, bool(clicked.bodies)),
         MenuItem(AssignmentMenu.ADD_TO_BODY_SELECTION, text.menu_add_to_body_selection, has_solid),
         MenuItem(AssignmentMenu.REMOVE_MATERIAL, text.menu_remove_material, has_material),
         preferred_item(

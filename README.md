@@ -109,7 +109,7 @@ Apply / OK
 │   │   │   │                                       the rest stay ("Not applied — <NX message>")
 │   │   │   └─ Failed ─────────────────────────────► all stay pending ("Not applied — <NX message>")
 │   │   └─ Re-read the part (the next entry is planned against what this one did)
-│   ├─ Then the preferred material, when it changes, to the part attribute Material / Preferred Material
+│   ├─ Then the preferred material, when it changes, to the part attribute Materials / MaterialPreferred
 │   │   ├─ Ok ─────────────────────────────────────► leaves Pending
 │   │   └─ Failed ─────────────────────────────────► stays pending, with NX's message
 │   ├─ One message: error if anything is still pending, info if everything applied but there were notes
@@ -155,12 +155,13 @@ On open
 
 ### F. Preferred material
 
-Each part has one preferred material, stored by name in the part attribute **Material / Preferred Material**
+Each part has one preferred material, stored by name in the part attribute **Materials / MaterialPreferred**
 (String). Other tools read that attribute. It is written after Apply's pending list, and only when it changes. If the
-part has no such attribute yet, it is created in the Material category.
+part has no such attribute yet, it is created in the Materials category.
 
 - **Current Assignment** shows the part's value: its material row has the checked box and is listed first. The tab
-  does not change until Apply.
+  does not change until Apply. The preferred material is a part-level value, so it is listed even when no body
+  carries it: a row with no bodies, "0 (on no body)" in the Bodies column, drawn in the warning colour.
 - **Every change is pending.** *Set as preferred* (right-click in any of the three trees), or a click on a box:
   - a pending assignment of that material already in the list → that entry's box is checked;
   - otherwise → its own entry, "Preferred material: X", which you remove with *Remove from pending*.
@@ -169,8 +170,10 @@ part has no such attribute yet, it is created in the Material category.
 - On the material that already is the preferred one, the menu says *Remove as preferred*. For a pending change it drops
   the change, as does a click on its checked box. For the part's own value it is disabled: a part needs a preferred
   material, so you replace it by setting another one.
-- **Any material may be preferred**, on a body or not. `AssignmentSettings.warn_preferred_not_in_part` (off by default)
-  adds a note when it is on no body; even then it is allowed.
+- **Any material may be preferred**, on a body or not, but on no body is not recommended and always warned about:
+  an info message when it is set as preferred, a line in the Apply report, and the warning-coloured row above.
+  `AssignmentSettings.warn_preferred_not_in_part` (on by default) switches the two messages off; it is allowed either
+  way.
 - **Save gate:** Apply/OK refuse while there is something to apply and no preferred material would be defined.
 - **Sheet metal part** (one material per part): the preferred material is the sheet metal body's material. It is the
   body's pending assignment if it has one, and otherwise the body's own material when the attribute differs from it.
@@ -185,7 +188,7 @@ Set as preferred <material>
 └─ Otherwise ─────────────────────────────► pending preferred = <material>
     ├─ A pending assignment of it? ───────► its entry's box is checked
     ├─ None ──────────────────────────────► "Preferred material: <material>" entry
-    └─ On no body, warning switched on ───► info note (still staged)
+    └─ On no body ────────────────────────► info note (still staged)
 ```
 
 ## Trees
@@ -244,10 +247,10 @@ The two `*_generated.py` files were transcribed from the C# Styler output, not g
 6. A part with one out-of-sync sheet metal body shows the open message and stages the sync.
 7. Properties opens the popup, and closing it returns to the dialog.
 8. Cancel with something pending asks first. After closing, the syslog (Help > Log File) has no errors.
-9. Preferred material, on a part with no Preferred Material attribute:
+9. Preferred material, on a part with no MaterialPreferred attribute:
    - stage an assignment and Apply → refused until a material is set as preferred;
    - Set as preferred on a material no body has → its own pending entry; Apply writes it (File > Properties >
-     Attributes, Material category). Ctrl+Z takes back the attribute change on its own ("Set Preferred Material");
+     Attributes, Materials category). Ctrl+Z takes back the attribute change on its own ("Set Preferred Material");
    - reopen → the Current tab lists that material first with its box checked;
    - on a sheet metal part, the attribute follows the sheet metal body's material.
 

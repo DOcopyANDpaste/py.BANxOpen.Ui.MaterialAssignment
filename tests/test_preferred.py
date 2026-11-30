@@ -80,28 +80,29 @@ def test_the_part_preferred_material_satisfies_the_gate_and_is_not_rewritten():
 # ---- Staging a preferred material ----
 
 
-def test_any_material_may_be_preferred_without_a_warning_by_default():
+def test_a_material_on_no_body_may_be_preferred_but_is_warned_about_by_default():
     w = plain_world(body("b1"))
     s = opened(w)
 
     s.set_preferred(UNOBTAINIUM)
 
     assert s.pending_preferred == UNOBTAINIUM
-    assert w.dialogs.infos == [] and w.dialogs.errors == []
+    assert w.dialogs.infos == [(s.text.title, s.text.preferred_not_on_any_body(UNOBTAINIUM))]
+    assert w.dialogs.errors == []
 
 
-def test_the_not_in_part_warning_informs_but_still_stages_when_switched_on():
-    w = plain_world(body("b1"), settings=AssignmentSettings(warn_preferred_not_in_part=True))
+def test_the_not_in_part_warning_can_be_switched_off():
+    w = plain_world(body("b1"), settings=AssignmentSettings(warn_preferred_not_in_part=False))
     s = opened(w)
 
     s.set_preferred(UNOBTAINIUM)
 
     assert s.pending_preferred == UNOBTAINIUM
-    assert w.dialogs.infos == [(s.text.title, s.text.preferred_not_on_any_body(UNOBTAINIUM))]
+    assert w.dialogs.infos == []
 
 
 def test_the_warning_is_not_shown_for_a_material_a_pending_change_assigns():
-    w = plain_world(body("b1"), settings=AssignmentSettings(warn_preferred_not_in_part=True))
+    w = plain_world(body("b1"))
     s = opened(w)
     s.stage(MaterialPick(ALU), ids("b1"))
 
@@ -218,8 +219,8 @@ def test_apply_with_only_a_preferred_change_writes_it():
     assert w.dialogs.errors == []
 
 
-def test_a_material_on_no_body_is_written_and_noted_when_the_warning_is_on():
-    w = plain_world(body("b1"), settings=AssignmentSettings(warn_preferred_not_in_part=True))
+def test_a_material_on_no_body_is_written_and_noted_in_the_apply_report_by_default():
+    w = plain_world(body("b1"))
     s = opened(w)
     s.set_preferred(UNOBTAINIUM)
 

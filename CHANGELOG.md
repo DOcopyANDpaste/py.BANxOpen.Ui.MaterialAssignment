@@ -17,11 +17,16 @@
 - No more "unable to load bitmap". `MaterialDisplay_UIBlock.dlx` pointed its label at a BMP on the original author's
   machine, and a material without its own BMP pointed at `default.bmp` whether or not it existed. Labels are now given
   only bitmaps that exist (Foundation `existing_bitmap`); a missing one is logged as a warning.
+- The part's preferred material is shown in Current Assignment even when no body carries it. It is a part-level value,
+  but the tab only listed materials on a body, so a preferred material on no body was not shown at all. It now has its
+  own first row, checked, with "0 (on no body)" in warning colour.
+- A preferred material on no body is warned about by default (`AssignmentSettings.warn_preferred_not_in_part` now
+  defaults to `True`): an info message when it is set as preferred, and a line in the Apply report.
 
 ### Added
 - Preferred material (README.md, section F): *Set as preferred* / *Remove as preferred* in the three trees' menus, a box
   on each material row of the Current Assignment and Pending trees, a "Preferred material: X" pending entry, and the
-  save gate (Apply/OK need a preferred material). Apply writes the part attribute `Material / Preferred Material`. On
+  save gate (Apply/OK need a preferred material). Apply writes the part attribute `Materials / MaterialPreferred`. On
   a sheet metal part it follows the sheet metal body's material.
 - `AssignmentSettings(warn_preferred_not_in_part=False)`, the new optional `settings` argument of `AssignmentSession`.
 - Needs the BANxOpen.Materials preferred-material API (`MaterialAssignmentService.preferred_material` /

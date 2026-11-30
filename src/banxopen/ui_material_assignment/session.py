@@ -99,9 +99,9 @@ class AssignmentServices:
 class AssignmentSettings:
     """The dialog's switchable policies."""
 
-    warn_preferred_not_in_part: bool = False
-    """Tell the user when the material set as preferred is on no body and no pending change assigns it. Off: any
-    material may be preferred without comment. Either way it is allowed."""
+    warn_preferred_not_in_part: bool = True
+    """Tell the user when the material set as preferred is on no body and no pending change assigns it: when it is set
+    as preferred, and in the Apply report. Allowed either way, but not recommended, so on by default."""
 
 
 @dataclass(frozen=True, slots=True)
