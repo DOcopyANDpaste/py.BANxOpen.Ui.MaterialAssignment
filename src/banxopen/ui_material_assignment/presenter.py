@@ -56,6 +56,10 @@ class View(Protocol):
     def set_up_columns(
         self, material: Sequence[Column], assignment: Sequence[Column], pending: Sequence[Column]
     ) -> None: ...
+    def build_pages(self) -> None: ...
+    def reconcile(self) -> None: ...
+    @property
+    def is_building_pages(self) -> bool: ...
     def clear_highlight(self) -> None: ...
     def show_libraries(self, names: Sequence[str], selected: int | None) -> None: ...
     def selected_library_index(self) -> int | None: ...
@@ -93,8 +97,12 @@ class MaterialAssignmentPresenter:
     # ---- Dialog callbacks ----
 
     def on_shown(self) -> int:
-        """May fire again on a tab switch: the session keeps the library and filters in use."""
+        """May fire again (after Apply, or while the pages are being built): the session keeps the library and filters
+        in use. The trees' pages are built first, so the rows rendered next land on built controls (`pages.py`)."""
+        if self._view.is_building_pages:
+            return 0  # fired by the page build itself: it is not a new show
         self._set_up_columns()
+        self._view.build_pages()
         self._view.clear_highlight()
         self._session.show()
         self._render()
@@ -124,9 +132,10 @@ class MaterialAssignmentPresenter:
                 if ids is not None:
                     view.set_selected_bodies(ids)
             case Block.TABS:
-                # Alongside on_shown: whether a tab switch re-fires dialogShown is unconfirmed. Column setup is
-                # idempotent per page, so both firing is harmless.
-                self._set_up_columns()
+                # No tree work here: this fires before NX builds the page being opened. The pages were built at show,
+                # and the reconcile at the end of _render covers a page NX rebuilt since.
+                if view.is_building_pages:
+                    return 0
                 view.clear_highlight()
         self._render()
         return 0
@@ -290,6 +299,7 @@ class MaterialAssignmentPresenter:
         self._session.take_changes()  # both trees are redrawn below; the rest did not change
         self._view.show_assignment_tree(assignment_rows(self._session))
         self._view.show_pending_tree(pending_rows(self._session))
+        self._view.reconcile()
 
     def _render(self) -> None:
         """Redraws only what changed: a rebuilt tree loses its selection."""
@@ -309,3 +319,5 @@ class MaterialAssignmentPresenter:
             view.show_assignment_tree(assignment_rows(session))
         if Section.PENDING in changes:
             view.show_pending_tree(pending_rows(session))
+        # Last: a page NX rebuilt (after Apply, say) gets its columns back and its latest rows (`pages.py`).
+        view.reconcile()

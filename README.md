@@ -13,13 +13,14 @@ The NX Block UI dialog that assigns physical materials to bodies. It is the Pyth
 | `rows.py` | What the trees, filter dropdowns and context menus show, as `TreeRow` and `MenuItem` values | no |
 | `presenter.py` | Reads the view, calls one session gesture, redraws what it changed | no |
 | `text.py` | The dialog's own wording (`UiText`) | no |
-| `view.py` | Every block ID and block read and write; tree handlers; deferred redraws of off-screen tab pages | yes |
+| `pages.py` | The order the tab pages' trees are built in: page, then columns, then rows (see Trees) | no |
+| `view.py` | Every block ID and block read and write; tree handlers; the NX side of the page sequence | yes |
 | `property_window.py` | The material property popup (`MaterialDisplay_UIBlock.dlx`) | yes |
 | `dialog.py` | Subclass of the generated dialog: each callback is one delegation | yes |
 | `entry.py`, `application/MaterialAssignment.py` | Wiring, and the three-line file NX runs | yes |
 | `*_generated.py` | The Styler's output. Never edited | yes |
 
-The four NX-free modules are tested without NX (`tests/`), and import-linter keeps NXOpen out of them.
+The NX-free modules are tested without NX (`tests/`), and import-linter keeps NXOpen out of them.
 
 ## Assignment logic
 
@@ -192,6 +193,21 @@ Set as preferred <material>
 Every tree (Material, Current Assignment, Pending) opens with its top-level rows expanded (level 1), and it is
 expanded again after each rebuild.
 
+NX builds a tab page's tree control only once the page has been made active, and a tab switch reaches `update_cb`
+*before* NX builds the page (with a TabControl, `dialogShown_cb` does not fire again afterwards). Columns and nodes
+added to a control that is not built do not take. So the trees are built in one fixed order (`pages.py`):
+
+1. **Page.** On every `dialogShown_cb`, each page whose tree is not built is made active in turn, then the user's page
+   comes back. Guarded: the callbacks this page change fires do no tree work while it runs.
+2. **Columns**, then confirmed with `NumberOfColumns`. A page whose columns did not take is not drawn.
+3. **Rows**, the latest ones, parent before child (`TreeBinding.show`).
+4. After that, a redraw goes straight to any built page, open or not.
+5. At the end of every redraw, `reconcile` gives back the columns to a control NX rebuilt (after Apply, say) and draws
+   any rows still waiting, from the latest ones.
+
+Every step that does work or fails logs a `TRACE pages:` warning to the syslog (Help > Log File). If a tab is ever
+empty, those lines show which step did not happen.
+
 ## Changing messages
 
 Text lives with whatever produces it. The dialog shows a library's message as-is and never rewords it.
@@ -217,7 +233,8 @@ The two `*_generated.py` files were transcribed from the C# Styler output, not g
 
 ### Smoke checklist
 
-1. The dialog opens from Alt+F8. The three tabs show their columns, and SheetMetal Grade in the Sheet Metal application.
+1. The dialog opens from Alt+F8. All three tabs show their columns and rows the first time each is opened, without
+   an error, and SheetMetal Grade in the Sheet Metal application. Apply, then switch tabs: still filled.
 2. Select bodies, right-click a material > Add to pending. The Pending tab and the Current tab's Pending column show it;
    the part is unchanged.
 3. Apply. The materials change, and **one** Ctrl+Z takes the whole Apply back.

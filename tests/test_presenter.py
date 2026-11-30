@@ -24,6 +24,14 @@ class FakeView:
     def set_up_columns(self, material, assignment, pending):
         self.calls.append("columns")
 
+    is_building_pages = False
+
+    def build_pages(self):
+        self.calls.append("build_pages")
+
+    def reconcile(self):
+        self.calls.append("reconcile")
+
     def clear_highlight(self):
         self.calls.append("clear_highlight")
 
@@ -88,7 +96,43 @@ def test_on_shown_fills_every_section_once():
 
     assert view.trees["libraries"] == [PLAIN]
     assert view.trees["materials"] and view.trees["assignments"]
-    assert view.calls[:2] == ["columns", "clear_highlight"]
+    # Columns are known, then the pages are built, before any rows are rendered.
+    assert view.calls[:3] == ["columns", "build_pages", "clear_highlight"]
+    assert view.calls[-1] == "reconcile"
+
+
+def test_a_show_fired_by_the_page_build_itself_does_nothing():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    view.is_building_pages = True
+
+    assert p.on_shown() == 0
+
+    assert view.calls == [] and view.trees == {}
+
+
+def test_a_tab_switch_does_no_tree_work_and_reconciles():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    view.calls.clear()
+
+    p.on_update(Block.TABS)
+
+    assert "columns" not in view.calls and "build_pages" not in view.calls
+    assert view.calls == ["clear_highlight", "reconcile"]
+
+
+def test_a_tab_switch_fired_by_the_page_build_itself_does_nothing():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    view.calls.clear()
+    view.is_building_pages = True
+
+    p.on_update(Block.TABS)
+
+    assert view.calls == []
 
 
 def test_on_shown_puts_the_out_of_sync_body_in_the_selection():

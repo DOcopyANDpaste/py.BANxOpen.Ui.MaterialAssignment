@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- The Current Assignment and Pending tabs no longer fail or stay empty when opened. NX builds a tab page's tree only
+  once the page has been made active, after the tab-switch `update_cb` returns, so the columns and rows sent from
+  that callback never took and were never sent again. The trees are now built in a fixed order (README, Trees):
+  every page is built at dialog show, then its columns, then its rows. Each later callback restores what NX rebuilt.
+  `pages.py` (`PageSequencer`) holds the order and is tested without NX.
+
 ### Added
 - Preferred material (README.md, section F): *Set as preferred* / *Remove as preferred* in the three trees' menus, a box
   on each material row of the Current Assignment and Pending trees, a "Preferred material: X" pending entry, and the

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 import NXOpen
@@ -20,6 +19,7 @@ import NXOpen.BlockStyler
 from banxopen.foundation import BodyId
 from banxopen.foundation.nx import BodyResolver, NxDialogText, nx_error_detail
 from banxopen.foundation.ui import NxMessenger, TreeBinding, TreeRow, TreeUnavailableError, show_menu
+from banxopen.ui_material_assignment.pages import PageSequencer
 from banxopen.ui_material_assignment.presenter import Block, MaterialAssignmentPresenter
 from banxopen.ui_material_assignment.rows import AssignmentRowRef, Column, FilterChoice, FilterChoices, PendingRowRef
 from banxopen.ui_material_assignment.session import MaterialPick
@@ -57,34 +57,90 @@ _UPDATES = {
     TAB_CONTROL: Block.TABS,
 }
 
-# The tab pages, in BlockUI.dlx order. A page's native controls exist only while it is the current page.
+# The tab pages, in BlockUI.dlx order. NX builds a page's native controls when the page is first made active.
 _MATERIAL_PAGE, _ASSIGNMENT_PAGE, _PENDING_PAGE = 0, 1, 2
 
 
-@dataclass(slots=True)
-class _Page[T]:
-    """One tab page's tree. Whether the tree is ready is asked of NX every time, never remembered: a tree's control
-    can be gone, or rebuilt without its columns, after the page was first set up (an off-screen page, or NX
-    recreating the controls after Apply). A redraw that cannot run now is kept and replayed when the page is next set
-    up, and the last one is kept too, so a tree whose control was rebuilt is refilled with its latest rows."""
+class _NxTreePage[T]:
+    """One tab page's tree over its NX block and binding: the `TreePort` the page sequence drives. Every question is
+    asked of NX at the time it is asked: a control can be gone or rebuilt without its columns at any point."""
 
-    label: str
-    index: int
-    tree: NXOpen.BlockStyler.Tree | None
-    binding: TreeBinding[T] | None
-    columns: Sequence[Column] = ()
-    ever_set_up: bool = False
-    waiting: Sequence[TreeRow[T]] | None = None
-    last: Sequence[TreeRow[T]] | None = None
+    def __init__(
+        self,
+        label: str,
+        tree: NXOpen.BlockStyler.Tree | None,
+        binding: TreeBinding[T] | None,
+        preselect_timeout: float | None = None,
+    ) -> None:
+        self._label = label
+        self.tree = tree
+        self.binding = binding
+        self.columns: Sequence[Column] = ()
+        self._preselect_timeout = preselect_timeout
 
-    def has_live_columns(self) -> bool:
-        if self.tree is None:
+    @property
+    def label(self) -> str:
+        return self._label
+
+    def is_built(self) -> bool:
+        if self.tree is None or not self.columns:
             return False
         try:
             return self.tree.NumberOfColumns >= len(self.columns)
-        except NXOpen.NXException as ex:
-            _log.debug("%s tree not available (%s)", self.label, nx_error_detail(ex))
+        except Exception as ex:  # noqa: BLE001  (NXException, or a TypeError from a control that is not there)
+            _log.warning("TRACE pages: %s tree not built (%s)", self._label, ex)
             return False
+
+    def insert_columns(self) -> None:
+        tree = self.tree
+        if tree is None:
+            return
+        if self._preselect_timeout is not None:
+            try:
+                tree.SetPreSelectionTimeOut(self._preselect_timeout)
+            except Exception as ex:  # noqa: BLE001  (best effort: the timeout only tunes hover)
+                _log.warning("TRACE pages: %s preselection timeout not set: %s", self._label, ex)
+        for column_id, title, width in self.columns:
+            # Per column, so a control that kept some of its columns still gets the rest.
+            try:
+                tree.InsertColumn(column_id, title, width)
+                tree.SetColumnResizePolicy(column_id, NXOpen.BlockStyler.Tree.ColumnResizePolicy.ConstantWidth)
+            except Exception as ex:  # noqa: BLE001  (is_built says whether the columns took)
+                _log.warning("TRACE pages: %s column %d ('%s') not inserted: %s", self._label, column_id, title, ex)
+
+    def has_lost_rows(self) -> bool:
+        return self.binding is not None and self.binding.is_stale()
+
+    def draw(self, rows: Sequence[TreeRow[T]]) -> bool:
+        if self.binding is None:
+            return True  # no tree block: nothing will ever draw, so nothing to keep
+        try:
+            self.binding.show(rows)
+        except TreeUnavailableError as ex:
+            _log.warning("TRACE pages: %s tree refused %d row(s): %s", self._label, len(rows), ex)
+            return False
+        return True
+
+
+class _NxTabs:
+    """The TabControl as the page sequence needs it."""
+
+    def __init__(self, tabs: NXOpen.BlockStyler.TabControl) -> None:
+        self._tabs = tabs
+
+    @property
+    def active_page(self) -> int | None:
+        try:
+            return int(self._tabs.ActivePage)
+        except Exception as ex:  # noqa: BLE001  (unknown page: the sequence then leaves the tabs alone)
+            _log.warning("TRACE pages: active page unreadable: %s", ex)
+            return None
+
+    def activate(self, page: int) -> None:
+        try:
+            self._tabs.ActivePage = page
+        except Exception as ex:  # noqa: BLE001  (the page is then built when the user opens it)
+            _log.warning("TRACE pages: page %d could not be activated: %s", page, ex)
 
 
 class MaterialAssignmentView:
@@ -111,17 +167,18 @@ class MaterialAssignmentView:
             self._find(ASSIGNMENT_TREE),
             self._find(PENDING_TREE),
         )
-        self._materials: _Page[MaterialPick] = _Page(
-            "material", _MATERIAL_PAGE, material_tree, TreeBinding(material_tree) if material_tree else None
+        self._materials: _NxTreePage[MaterialPick] = _NxTreePage(
+            "material", material_tree, TreeBinding(material_tree) if material_tree else None, preselect_timeout=250.0
         )
-        self._assignments: _Page[AssignmentRowRef] = _Page(
-            "current assignment",
-            _ASSIGNMENT_PAGE,
-            assignment_tree,
-            TreeBinding(assignment_tree) if assignment_tree else None,
+        self._assignments: _NxTreePage[AssignmentRowRef] = _NxTreePage(
+            "current assignment", assignment_tree, TreeBinding(assignment_tree) if assignment_tree else None
         )
-        self._pending: _Page[PendingRowRef] = _Page(
-            "pending", _PENDING_PAGE, pending_tree, TreeBinding(pending_tree) if pending_tree else None
+        self._pending: _NxTreePage[PendingRowRef] = _NxTreePage(
+            "pending", pending_tree, TreeBinding(pending_tree) if pending_tree else None
+        )
+        # In tab order: _MATERIAL_PAGE, _ASSIGNMENT_PAGE, _PENDING_PAGE.
+        self._pages = PageSequencer(
+            _NxTabs(self._tabs) if self._tabs is not None else None, (self._materials, self._assignments, self._pending)
         )
 
     @staticmethod
@@ -240,72 +297,31 @@ class MaterialAssignmentView:
     def set_up_columns(
         self, material: Sequence[Column], assignment: Sequence[Column], pending: Sequence[Column]
     ) -> None:
+        """Only records them: columns are inserted by the page sequence (`pages.py`), when each control is built."""
         self._materials.columns, self._assignments.columns, self._pending.columns = material, assignment, pending
-        page = self._active_page()
-        for state in (self._materials, self._assignments, self._pending):
-            if state.index == page:
-                self._ensure_columns(state)
 
-    def _ensure_columns(self, state: _Page[Any]) -> None:
-        if not state.has_live_columns():
-            if state.ever_set_up:
-                _log.debug("%s tree lost its columns (control recreated); rebuilding", state.label)
-                state.waiting = state.waiting if state.waiting is not None else state.last
-            if state.tree is not None and state is self._materials:
-                state.tree.SetPreSelectionTimeOut(250.0)
-            self._insert_columns(state)
-            state.ever_set_up = True
-        # The page is current (only the active page gets here): flush what was kept while it was off-screen.
-        if state.waiting is not None:
-            rows, state.waiting = state.waiting, None
-            self._try_show(state, rows)
+    def build_pages(self) -> None:
+        """From dialogShown_cb: has NX build every tab page's tree, then its columns, then its rows (`pages.py`)."""
+        self._pages.build_all()
 
-    @staticmethod
-    def _insert_columns(state: _Page[Any]) -> None:
-        tree = state.tree
-        if tree is None:
-            return
-        for column_id, title, width in state.columns:
-            # Per column, so a control that kept some of its columns still gets the rest.
-            try:
-                tree.InsertColumn(column_id, title, width)
-                tree.SetColumnResizePolicy(column_id, NXOpen.BlockStyler.Tree.ColumnResizePolicy.ConstantWidth)
-            except NXOpen.NXException as ex:
-                _log.debug("Column %d ('%s') of the %s tree: %s", column_id, title, state.label, nx_error_detail(ex))
+    def reconcile(self) -> None:
+        """At the end of every callback: columns back on a control NX rebuilt, and any rows still waiting drawn."""
+        self._pages.reconcile()
 
-    def _show_or_defer[T](self, state: _Page[T], rows: Sequence[TreeRow[T]]) -> None:
-        """A tree's control exists only while its tab page is current, and redrawing one that is not there throws."""
-        state.last = rows
-        if state.binding is None:
-            return
-        if self._active_page() == state.index and state.has_live_columns():
-            self._try_show(state, rows)
-        else:
-            state.waiting = rows
-
-    @staticmethod
-    def _try_show[T](state: _Page[T], rows: Sequence[TreeRow[T]]) -> None:
-        if state.binding is None:
-            return
-        try:
-            state.binding.show(rows)
-        except TreeUnavailableError as ex:
-            _log.debug("%s tree refused the rebuild, deferred: %s", state.label, ex)
-            state.waiting = rows
-
-    def _active_page(self) -> int | None:
-        return self._tabs.ActivePage if self._tabs is not None else None
+    @property
+    def is_building_pages(self) -> bool:
+        return self._pages.is_building
 
     # ---- Trees ----
 
     def show_material_tree(self, rows: Sequence[TreeRow[MaterialPick]]) -> None:
-        self._show_or_defer(self._materials, rows)
+        self._pages.show(_MATERIAL_PAGE, rows)
 
     def show_assignment_tree(self, rows: Sequence[TreeRow[AssignmentRowRef]]) -> None:
-        self._show_or_defer(self._assignments, rows)
+        self._pages.show(_ASSIGNMENT_PAGE, rows)
 
     def show_pending_tree(self, rows: Sequence[TreeRow[PendingRowRef]]) -> None:
-        self._show_or_defer(self._pending, rows)
+        self._pages.show(_PENDING_PAGE, rows)
 
     # ---- Library and filter dropdowns ----
 
