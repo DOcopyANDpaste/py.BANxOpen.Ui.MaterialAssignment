@@ -48,6 +48,7 @@ class Block(Enum):
     SELECT_ALL = "select_all"
     SELECT_UNASSIGNED = "select_unassigned"
     TABS = "tabs"
+    SHOW_PROPERTIES = "show_properties"
 
 
 class View(Protocol):
@@ -72,6 +73,7 @@ class View(Protocol):
     def set_material_label(self, text: str | None, image: str | None) -> None: ...
     def set_assignment_label(self, text: str | None, image: str | None) -> None: ...
     def set_pending_label(self, text: str | None, image: str | None) -> None: ...
+    def set_properties_enabled(self, enabled: bool) -> None: ...
     def selected_body_ids(self) -> list[BodyId]: ...
     def set_selected_bodies(self, body_ids: Sequence[BodyId]) -> None: ...
 
@@ -105,6 +107,7 @@ class MaterialAssignmentPresenter:
         self._view.build_pages()
         self._view.clear_highlight()
         self._session.show()
+        self._view.set_properties_enabled(self._session.selected_pick is not None)
         self._render()
         # After the trees are filled, so the message that may come with it is shown over a full dialog.
         select = self._session.check_on_open()
@@ -137,6 +140,14 @@ class MaterialAssignmentPresenter:
                 if view.is_building_pages:
                     return 0
                 view.clear_highlight()
+            case Block.SHOW_PROPERTIES:
+                # Only from the button: a dialog launched from inside a tree callback never hands control back to
+                # this dialog.
+                pick = session.selected_pick
+                if pick is None:
+                    self._dialogs.show_error(session.text.select_material_first)
+                else:
+                    self._show_properties(pick.material)
         self._render()
         return 0
 
@@ -167,6 +178,7 @@ class MaterialAssignmentPresenter:
     def on_material_selected(self, pick: MaterialPick | None) -> None:
         self._session.pick(pick)
         self._set_material_label(pick)
+        self._view.set_properties_enabled(pick is not None)
 
     def on_material_hovered(self, pick: MaterialPick | None) -> None:
         """Hover only retitles the label: moving the pointer across the tree must not repoint what Assign acts on."""
@@ -174,9 +186,6 @@ class MaterialAssignmentPresenter:
 
     def material_tooltip(self, pick: MaterialPick) -> str:
         return tooltip(pick, self._session.text)
-
-    def on_material_default_action(self, pick: MaterialPick) -> None:
-        self._show_properties(pick.material)
 
     def material_menu(self, clicked: MaterialPick | None) -> Sequence[MenuItem]:
         return material_menu(self._session, clicked, bool(self._view.selected_body_ids()))
@@ -188,8 +197,6 @@ class MaterialAssignmentPresenter:
             session.refresh()
         elif pick is None:
             return
-        elif item_id == MaterialMenu.PROPERTIES:
-            self._show_properties(pick.material)
         elif item_id == MaterialMenu.ASSIGN:
             session.stage(pick, self._view.selected_body_ids())
         elif item_id == MaterialMenu.APPLY_SHEET_METAL_PREFERENCE and pick.row is not None:

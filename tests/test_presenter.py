@@ -20,6 +20,7 @@ class FakeView:
         self.labels: dict[str, tuple] = {}
         self.filter_indices: tuple[int | None, int | None, int | None, int | None] = (None, None, None, None)
         self.library_index = 0
+        self.properties_enabled: bool | None = None
 
     def set_up_columns(self, material, assignment, pending):
         self.calls.append("columns")
@@ -67,6 +68,9 @@ class FakeView:
 
     def set_pending_label(self, text, image):
         self.labels["pending"] = (text, image)
+
+    def set_properties_enabled(self, enabled):
+        self.properties_enabled = enabled
 
     def selected_body_ids(self):
         return list(self.selected)
@@ -227,18 +231,52 @@ def test_hover_retitles_the_label_without_repointing_the_pick():
     assert w.session.selected_pick == MaterialPick(STEEL)
 
 
-def test_properties_open_the_property_window_or_say_it_is_unavailable():
+def test_the_properties_button_opens_the_window_for_the_selected_material():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    window = FakePropertyWindow()
+    p, _ = presenter(w, window=window)
+    p.on_shown()
+    p.on_material_selected(MaterialPick(STEEL))
+
+    assert p.on_update(Block.SHOW_PROPERTIES) == 0
+
+    assert window.shown == [STEEL]
+
+
+def test_the_properties_button_with_no_material_selected_says_to_select_one():
     w = world([body("b1")], library(PLAIN, STEEL))
     window = FakePropertyWindow()
     p, _ = presenter(w, window=window)
     p.on_shown()
 
-    p.on_material_default_action(MaterialPick(STEEL))
-    assert window.shown == [STEEL]
+    p.on_update(Block.SHOW_PROPERTIES)
 
-    q, _ = presenter(w)
-    q.on_material_command(MaterialMenu.PROPERTIES, [MaterialPick(STEEL)])
+    assert window.shown == []
+    assert w.dialogs.errors == [w.session.text.select_material_first]
+
+
+def test_the_properties_button_says_when_there_is_no_property_window():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, _ = presenter(w)
+    p.on_shown()
+    p.on_material_selected(MaterialPick(STEEL))
+
+    p.on_update(Block.SHOW_PROPERTIES)
+
     assert w.dialogs.errors == [w.session.text.property_window_unavailable]
+
+
+def test_the_properties_button_is_enabled_only_while_a_material_is_selected():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    assert view.properties_enabled is False
+
+    p.on_material_selected(MaterialPick(STEEL))
+    assert view.properties_enabled is True
+
+    p.on_material_selected(None)
+    assert view.properties_enabled is False
 
 
 def test_remove_material_from_the_assignment_tree_stages_the_rows_bodies():

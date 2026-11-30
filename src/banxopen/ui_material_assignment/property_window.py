@@ -1,12 +1,12 @@
-"""The material property popup, opened from the material tree (double-click, or right-click > Properties).
+"""The material property popup, opened by the main dialog's "Material Properties..." button (`btn_MatProp`).
 
-MaterialDisplay_UIBlock.dlx is a user-defined UI block with its own OK/Cancel, launched as a dialog of its own, fresh
-for each material and disposed on close. The C# tool shipped a WinForms window as well; NX's Python has no WinForms,
-so the Block UI popup is the one ported.
+MaterialDisplay_UIBlock.dlx is a plain Block UI dialog (OK/Cancel), created fresh for each material and disposed on
+close. It is modal: `BlockDialog.Launch()` and `Show()` both return only when it closes, and NX Open has no modeless
+Block UI dialog nor any way to run one on another thread. So it cannot stay open beside the main dialog the way the C#
+tool's WinForms window did; a side-by-side view means embedding the property blocks in the main dialog.
 
-It is a second, unparented dialog launched from a tree callback of the main dialog's running `Launch()`: NX has no way
-to declare an owner between the two. If the main dialog's `Launch()` is ever seen returning during or after this
-popup's Cancel, register the block into the main dialog instead of launching it.
+Launch it only from the button's update_cb. Launched from inside a tree callback (double-click, context menu), the
+main dialog never regained control after it closed and NX had to be killed.
 """
 
 # NX 2412's Python stubs declare instance methods without `self`, type enum members as int and give collections
@@ -24,7 +24,7 @@ import NXOpen
 import NXOpen.BlockStyler
 
 from banxopen.foundation.nx import nx_error_detail
-from banxopen.foundation.ui import NxMessenger, TreeBinding
+from banxopen.foundation.ui import NxMessenger, TreeBinding, existing_bitmap
 from banxopen.materials import Material, MaterialPropertyValue
 from banxopen.ui_material_assignment.material_display_generated import MaterialDisplay_UIBlock
 from banxopen.ui_material_assignment.rows import property_columns, property_rows
@@ -41,7 +41,12 @@ class _Popup(MaterialDisplay_UIBlock):
         self._material = material
         self._text = text
         self._shown = False
-        super().__init__()
+        super().__init__()  # generated: creates the dialog and registers its callbacks
+        # The Styler generates no cancel callback. Cancel, Esc and the title bar's close come here, and always close.
+        self.theDialog.AddCancelHandler(self.cancel_cb)
+
+    def cancel_cb(self) -> int:
+        return 0
 
     def dialogShown_cb(self) -> None:  # noqa: N802  (Styler name)
         """The block's contents exist only once the dialog is built, so columns and rows wait for this. It can fire
@@ -56,13 +61,13 @@ class _Popup(MaterialDisplay_UIBlock):
             NxMessenger(self._text.title).show_error(self._text.property_window_failed(str(ex)))
 
     def _fill(self) -> None:
-        top = self.theUserDefinedUIBlock.TopBlock
+        top = self.theDialog.TopBlock
         material = self._material
         image = top.FindBlock(IMAGE_LABEL)
         if image is not None:
             image.Label = material.name
             try:
-                image.Bitmap = material.image_path or ""
+                image.Bitmap = existing_bitmap(material.image_path)  # NX reports a missing file in its own message box
             except NXOpen.NXException as ex:
                 _log.warning(
                     "Material property bitmap '%s' could not be set: %s", material.image_path, nx_error_detail(ex)

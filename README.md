@@ -15,7 +15,7 @@ The NX Block UI dialog that assigns physical materials to bodies. It is the Pyth
 | `text.py` | The dialog's own wording (`UiText`) | no |
 | `pages.py` | The order the tab pages' trees are built in: page, then columns, then rows (see Trees) | no |
 | `view.py` | Every block ID and block read and write; tree handlers; the NX side of the page sequence | yes |
-| `property_window.py` | The material property popup (`MaterialDisplay_UIBlock.dlx`) | yes |
+| `property_window.py` | The material property popup (`MaterialDisplay_UIBlock.dlx`), opened by the **Material Properties...** button. Modal: NX Open has no modeless Block UI dialog | yes |
 | `dialog.py` | Subclass of the generated dialog: each callback is one delegation | yes |
 | `entry.py`, `application/MaterialAssignment.py` | Wiring, and the three-line file NX runs | yes |
 | `*_generated.py` | The Styler's output. Never edited | yes |

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from banxopen.foundation.nx import BodyResolver
 from banxopen.foundation.ui import NxMessenger, ui_callback
-from banxopen.ui_material_assignment.block_ui_generated import BlockUI
+from banxopen.ui_material_assignment.block_ui_generated import BlockUI_MatAssignment
 from banxopen.ui_material_assignment.presenter import MaterialAssignmentPresenter
 from banxopen.ui_material_assignment.property_window import MaterialPropertyWindow
 from banxopen.ui_material_assignment.session import AssignmentServices, AssignmentSession
@@ -19,7 +19,7 @@ from banxopen.ui_material_assignment.view import MaterialAssignmentView
 TITLE = UiText.DEFAULT.title
 
 
-class MaterialAssignmentDialog(BlockUI):
+class MaterialAssignmentDialog(BlockUI_MatAssignment):
     """Mode: interactive."""
 
     def __init__(

@@ -31,7 +31,6 @@ class UiText:
 
     menu_add_to_pending = "Add to pending"
     menu_apply_sheet_metal_preference = "Apply sheet metal preference"
-    menu_properties = "Properties..."
     menu_refresh = "Refresh"
     menu_select_bodies = "Select these bodies"
     menu_add_to_body_selection = "Add all to body selection"
@@ -162,6 +161,7 @@ class UiText:
     no_solid_body_in_rows = "None of the selected rows have a solid body."
     select_bodies_to_remove = "Select at least one body to remove its material."
     property_window_unavailable = "The material property window is not available."
+    select_material_first = "Select a material in the material tree to see its properties."
     property_window_dlx_missing = "Check that MaterialDisplay_UIBlock.dlx is on the dialog search path."
 
     def sheet_metal_needs_row(self, material: str) -> str:

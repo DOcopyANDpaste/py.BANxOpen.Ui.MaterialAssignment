@@ -446,7 +446,6 @@ class MaterialMenu:
     """Ids in distinct ranges per tree, so a stray id is never mistaken for another tree's command."""
 
     ASSIGN: Final = 101
-    PROPERTIES: Final = 103
     REFRESH: Final = 104
     APPLY_SHEET_METAL_PREFERENCE: Final = 105
     SET_PREFERRED: Final = 106
@@ -487,7 +486,6 @@ def material_menu(session: AssignmentSession, clicked: MaterialPick | None, has_
     items.append(preferred_item(session, MaterialMenu.SET_PREFERRED, clicked.material.name))
     items += [
         SEPARATOR,
-        MenuItem(MaterialMenu.PROPERTIES, text.menu_properties),
         MenuItem(MaterialMenu.REFRESH, text.menu_refresh),
     ]
     return tuple(items)

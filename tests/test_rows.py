@@ -200,6 +200,16 @@ def test_add_to_pending_is_disabled_without_a_selection():
     assert [i.id for i in material_menu(s, None, False)] == [MaterialMenu.REFRESH]
 
 
+def test_the_material_menu_has_no_properties_item():
+    """Properties open from the dialog's button: a dialog launched from a tree callback never returns control."""
+    s = opened(world([body("b1")], library(PLAIN, STEEL)))
+
+    texts = [i.text for i in material_menu(s, MaterialPick(STEEL), True)]
+
+    assert texts[-1] == s.text.menu_refresh
+    assert not any("ropert" in t for t in texts)
+
+
 def test_remove_material_is_disabled_for_rows_with_no_material():
     s = opened(world([body("b1")], library(PLAIN, STEEL)))
     [group] = assignment_groups(s)

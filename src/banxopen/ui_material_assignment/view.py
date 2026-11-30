@@ -1,6 +1,6 @@
-"""Every block ID of BlockUI.dlx and every block read and write. When the Styler renames a block, only this file
-changes. Implements the presenter's `View`, and turns tree events into presenter calls with the value each node was
-rendered from: the presenter never sees a Node."""
+"""Every block ID of BlockUI_MatAssignment.dlx and every block read and write. When the Styler renames a block, only
+this file changes. Implements the presenter's `View`, and turns tree events into presenter calls with the value each
+node was rendered from: the presenter never sees a Node."""
 
 # NX 2412's Python stubs declare instance methods without `self`, type enum members as int and give collections
 # no __iter__; these rules would only report those stub defects here. Everything else is still checked.
@@ -18,7 +18,7 @@ import NXOpen.BlockStyler
 
 from banxopen.foundation import BodyId
 from banxopen.foundation.nx import BodyResolver, NxDialogText, nx_error_detail
-from banxopen.foundation.ui import NxMessenger, TreeBinding, TreeRow, TreeUnavailableError, show_menu
+from banxopen.foundation.ui import NxMessenger, TreeBinding, TreeRow, TreeUnavailableError, existing_bitmap, show_menu
 from banxopen.ui_material_assignment.pages import PageSequencer
 from banxopen.ui_material_assignment.presenter import Block, MaterialAssignmentPresenter
 from banxopen.ui_material_assignment.rows import AssignmentRowRef, Column, FilterChoice, FilterChoices, PendingRowRef
@@ -26,7 +26,7 @@ from banxopen.ui_material_assignment.session import MaterialPick
 
 _log = logging.getLogger(__name__)
 
-# ---- Block IDs, verbatim from BlockUI.dlx ----
+# ---- Block IDs, verbatim from BlockUI_MatAssignment.dlx ----
 SELECTED_BODIES = "Sel_SoildBodies"
 SELECT_ALL_BUTTON = "selectAllButton"
 SELECT_UNASSIGNED_BUTTON = "selectUnassignedButton"
@@ -44,6 +44,7 @@ PENDING_TREE = "PendingAssignments"
 MATERIAL_LABEL = "lbl_MaterialDisplay"
 ASSIGNMENT_LABEL = "lbl_MaterialDisplay1"
 PENDING_LABEL = "lbl_MaterialDisplay2"
+PROPERTIES_BUTTON = "btn_MatProp"
 
 _UPDATES = {
     LIBRARY_ENUM: Block.LIBRARY,
@@ -55,9 +56,11 @@ _UPDATES = {
     SELECT_ALL_BUTTON: Block.SELECT_ALL,
     SELECT_UNASSIGNED_BUTTON: Block.SELECT_UNASSIGNED,
     TAB_CONTROL: Block.TABS,
+    PROPERTIES_BUTTON: Block.SHOW_PROPERTIES,
 }
 
-# The tab pages, in BlockUI.dlx order. NX builds a page's native controls when the page is first made active.
+# The tab pages, in BlockUI_MatAssignment.dlx order. NX builds a page's native controls when the page is first made
+# active.
 _MATERIAL_PAGE, _ASSIGNMENT_PAGE, _PENDING_PAGE = 0, 1, 2
 
 
@@ -162,6 +165,7 @@ class MaterialAssignmentView:
         }
         self._tabs = self._find(TAB_CONTROL)
         self._labels = {k: self._find(k) for k in (MATERIAL_LABEL, ASSIGNMENT_LABEL, PENDING_LABEL)}
+        self._properties_button = self._find(PROPERTIES_BUTTON)
         material_tree, assignment_tree, pending_tree = (
             self._find(MATERIAL_TREE),
             self._find(ASSIGNMENT_TREE),
@@ -214,12 +218,8 @@ class MaterialAssignmentView:
             tree.SetToolTipTextHandler(
                 _guarded("material tree tooltip", lambda _t, node, _c: _tooltip(p, materials.resolve(node)), "")
             )
-            tree.SetOnDefaultActionHandler(
-                _guarded(
-                    "material tree double-click",
-                    lambda _t, node, _c: _if_value(materials.resolve(node), p.on_material_default_action),
-                )
-            )
+            # No double-click handler: properties open from the button. A dialog launched inside a tree callback
+            # never hands control back to this dialog.
             tree.SetOnMenuHandler(
                 _guarded(
                     "material tree menu", lambda t, node, _c: show_menu(t, p.material_menu(materials.resolve(node)))
@@ -379,11 +379,16 @@ class MaterialAssignmentView:
             properties.SetString("Label", text if text and text.strip() else self._placeholder)
         finally:
             properties.Dispose()
-        # A full path to the BMP. A thumbnail NX refuses must not cost the user the label text.
+        # A full path to the BMP, and only one that exists: NX reports a missing file in a message box of its own. A
+        # file NX cannot read still raises, and must not cost the user the label text.
         try:
-            label.Bitmap = image if image and image.strip() else ""
+            label.Bitmap = existing_bitmap(image)
         except NXOpen.NXException as ex:
             _log.warning("Label '%s' bitmap '%s' could not be set: %s", block_id, image, nx_error_detail(ex))
+
+    def set_properties_enabled(self, enabled: bool) -> None:
+        if self._properties_button is not None:
+            self._properties_button.Enable = enabled
 
     # ---- Body selection and highlight ----
 
