@@ -15,6 +15,7 @@ from banxopen.materials import (
     MaterialId,
     MaterialPartAttributes,
     MaterialPropertyValue,
+    same_text,
 )
 from banxopen.sheetmetal import SheetMetalMaterialRow, SheetMetalRowFilter, format_thickness
 from banxopen.ui_material_assignment.pending import (
@@ -25,7 +26,7 @@ from banxopen.ui_material_assignment.pending import (
     PendingPreferred,
     PendingRemoval,
 )
-from banxopen.ui_material_assignment.session import AssignmentSession, MaterialPick, same_name
+from banxopen.ui_material_assignment.session import AssignmentSession, MaterialPick
 from banxopen.ui_material_assignment.text import UiText
 
 Column = tuple[int, str, int]
@@ -243,12 +244,12 @@ def assignment_groups(session: AssignmentSession) -> tuple[AssignmentRowRef, ...
         unassigned = resolved_id is None and label == text.unassigned
         result.append(AssignmentRowRef(label, resolved_id, tuple(bodies), None, unassigned, len(ids)))
     preferred = session.part_preferred
-    on_a_body = any(not r.is_unassigned and same_name(r.material_label, preferred) for r in result)
+    on_a_body = any(not r.is_unassigned and same_text(r.material_label, preferred) for r in result)
     if preferred is not None and not on_a_body:
         result.append(AssignmentRowRef(preferred, None, (), None, False, 0))
 
     def key(r: AssignmentRowRef) -> tuple[bool, bool, str]:
-        is_preferred = not r.is_unassigned and same_name(r.material_label, preferred)
+        is_preferred = not r.is_unassigned and same_text(r.material_label, preferred)
         return (not is_preferred, r.is_unassigned, r.material_label.casefold())
 
     return tuple(sorted(result, key=key))
@@ -271,9 +272,9 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
         columns = {AssignmentColumn.COUNT: text.preferred_on_no_body if on_no_body else str(group.assignment_count)}
         flags = [text.group_pending_count(count)] if count else []
         if new_preferred is not None and not group.is_unassigned:
-            if same_name(group.material_label, new_preferred):
+            if same_text(group.material_label, new_preferred):
                 flags.append(text.flag_becomes_preferred)
-            elif same_name(group.material_label, session.part_preferred):
+            elif same_text(group.material_label, session.part_preferred):
                 flags.append(text.flag_no_longer_preferred)
         if flags:
             columns[AssignmentColumn.PENDING] = text.join_flags(flags)
@@ -296,7 +297,7 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
             children.append(TreeRow(body.name, ref, body_columns))
         state = None
         if not group.is_unassigned:
-            state = CHECKED if same_name(group.material_label, session.part_preferred) else UNCHECKED
+            state = CHECKED if same_text(group.material_label, session.part_preferred) else UNCHECKED
         rows.append(TreeRow(group.material_label, group, columns, tuple(children), state, warning=on_no_body))
     return tuple(rows)
 
@@ -354,7 +355,7 @@ def pending_rows(session: AssignmentSession) -> tuple[TreeRow[PendingRowRef], ..
         )
 
     def is_preferred(entry: PendingEntry) -> bool:
-        return isinstance(entry, PendingAssignment) and same_name(entry.material.name, preferred)
+        return isinstance(entry, PendingAssignment) and same_text(entry.material.name, preferred)
 
     ordered = sorted(session.pending, key=lambda e: not is_preferred(e))  # stable: the rest keep their order
     for entry in ordered:
@@ -438,7 +439,7 @@ def filter_choices(session: AssignmentSession) -> FilterChoices:
     f, rows, any_label = session.filter, session.library_rows, session.text.any_filter
 
     def text_choice(options: tuple[str, ...], current: str | None) -> FilterChoice[str]:
-        selected = next((i + 1 for i, o in enumerate(options) if same_name(o, current)), 0)
+        selected = next((i + 1 for i, o in enumerate(options) if same_text(o, current)), 0)
         return FilterChoice((any_label, *options), options, selected)
 
     thicknesses = f.thickness_options(rows)
@@ -551,6 +552,6 @@ def preferred_item(session: AssignmentSession, item_id: int, material: str | Non
     text = session.text
     if material is None or session.is_sheet_metal_part:
         return MenuItem(item_id, text.menu_set_preferred, False)
-    if same_name(material, session.effective_preferred):
+    if same_text(material, session.effective_preferred):
         return MenuItem(item_id, text.menu_remove_preferred, session.can_unset_preferred(material))
     return MenuItem(item_id, text.menu_set_preferred)

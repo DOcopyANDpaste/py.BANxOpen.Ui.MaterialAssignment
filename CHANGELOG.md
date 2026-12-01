@@ -2,10 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+- Faster on parts with many bodies. Each gesture reads the part once (`MaterialAssignmentService.rescan` at its start), and Apply re-reads it once after each entry. Before, every plan and apply call rescanned the part twice and measured each solid's volume, roughly 7 scans per entry. Sheet metal thicknesses are read in one pass (`SheetMetalServices.body_thicknesses`). A test (`test_each_gesture_scans_the_part_once...`) keeps it that way.
+- Tree handler errors go through Foundation's `guarded_handler`, so their traceback reaches the Listing Window too. The property window reports NX's actual error, not only the .dlx hint.
+- The tab-page build steps log at debug (`BANXOPEN_DEBUG=1`); only failures are warnings. The NX-specific reasoning moved from code comments to the README's "NX Open notes".
+
 ### Fixed
 - The Current Assignment and Pending tabs no longer fail or stay empty when opened. NX builds a tab page's tree only
   once the page has been made active, after the tab-switch `update_cb` returns, so the columns and rows sent from
-  that callback never took and were never sent again. The trees are now built in a fixed order (README, Trees):
+  that callback never took and were never sent again. The trees are now built in a fixed order (README, NX Open notes):
   every page is built at dialog show, then its columns, then its rows. Each later callback restores what NX rebuilt.
   `pages.py` (`PageSequencer`) holds the order and is tested without NX.
 - The material property window no longer leaves NX stuck. It was launched from inside a material tree callback

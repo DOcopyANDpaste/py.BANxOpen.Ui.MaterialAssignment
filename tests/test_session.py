@@ -656,3 +656,21 @@ def test_adding_rows_to_the_selection_keeps_what_was_selected():
     assert s.with_solids_added([body("b2"), body("s", BodyKind.SHEET)], ids("b1")) == tuple(ids("b1", "b2"))
     assert s.with_solids_added([body("s", BodyKind.SHEET)], ids("b1")) is None
     assert w.dialogs.errors == [s.text.no_solid_body_in_rows]
+
+
+# ---- Part reads ----
+
+
+def test_each_gesture_scans_the_part_once_and_apply_once_more_per_entry():
+    w = plain_world(body("b1"), body("b2"), preferred="Steel")
+    session = opened(w)
+    assert w.part.scans == 1
+
+    before = w.part.scans
+    session.stage(MaterialPick(STEEL), ids("b1"))
+    session.stage(MaterialPick(ALU), ids("b2"))
+    assert w.part.scans - before == 2
+
+    before = w.part.scans
+    assert session.apply([])
+    assert w.part.scans - before == 1 + 2  # the gesture, then one re-read after each entry's write

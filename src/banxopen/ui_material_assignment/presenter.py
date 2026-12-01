@@ -1,5 +1,4 @@
-"""Mode: interactive. Reads the view, calls one session gesture, and redraws what the gesture changed. No decisions
-here: those are the session's (the pending list) and the libraries' (everything else)."""
+"""Reads the view, calls one session gesture, and redraws what it changed. No decisions here."""
 
 from __future__ import annotations
 
@@ -99,8 +98,7 @@ class MaterialAssignmentPresenter:
     # ---- Dialog callbacks ----
 
     def on_shown(self) -> int:
-        """May fire again (after Apply, or while the pages are being built): the session keeps the library and filters
-        in use. The trees' pages are built first, so the rows rendered next land on built controls (`pages.py`)."""
+        """May fire again. The pages are built first, so the rows land on built controls (README: NX Open notes)."""
         if self._view.is_building_pages:
             return 0  # fired by the page build itself: it is not a new show
         self._set_up_columns()
@@ -109,7 +107,6 @@ class MaterialAssignmentPresenter:
         self._session.show()
         self._view.set_properties_enabled(self._session.selected_pick is not None)
         self._render()
-        # After the trees are filled, so the message that may come with it is shown over a full dialog.
         select = self._session.check_on_open()
         self._render()
         if select:
@@ -135,14 +132,12 @@ class MaterialAssignmentPresenter:
                 if ids is not None:
                     view.set_selected_bodies(ids)
             case Block.TABS:
-                # No tree work here: this fires before NX builds the page being opened. The pages were built at show,
-                # and the reconcile at the end of _render covers a page NX rebuilt since.
+                # No tree work: this fires before NX builds the page (README: NX Open notes).
                 if view.is_building_pages:
                     return 0
                 view.clear_highlight()
             case Block.SHOW_PROPERTIES:
-                # Only from the button: a dialog launched from inside a tree callback never hands control back to
-                # this dialog.
+                # Only from the button (README: NX Open notes, Opening a second Block UI dialog).
                 pick = session.selected_pick
                 if pick is None:
                     self._dialogs.show_error(session.text.select_material_first)
@@ -181,7 +176,7 @@ class MaterialAssignmentPresenter:
         self._view.set_properties_enabled(pick is not None)
 
     def on_material_hovered(self, pick: MaterialPick | None) -> None:
-        """Hover only retitles the label: moving the pointer across the tree must not repoint what Assign acts on."""
+        """Hover only retitles the label; it never changes the pick."""
         self._set_material_label(pick or self._session.selected_pick)
 
     def material_tooltip(self, pick: MaterialPick) -> str:
@@ -202,7 +197,7 @@ class MaterialAssignmentPresenter:
         elif item_id == MaterialMenu.APPLY_SHEET_METAL_PREFERENCE and pick.row is not None:
             session.apply_preference_only(pick.row)
         elif item_id == MaterialMenu.SET_PREFERRED:
-            session.toggle_preferred(pick.material.name)  # a row stands for its physical material
+            session.toggle_preferred(pick.material.name)
         self._render()
 
     # ---- Current assignment tree ----
@@ -233,8 +228,7 @@ class MaterialAssignmentPresenter:
         self._render()
 
     def on_assignment_state_changed(self, row: AssignmentRowRef | None) -> None:
-        """A click on a material's box: the same as its "Set as preferred". The tree is redrawn either way, since NX
-        has already flipped the box, and the box must show what the session says."""
+        """A click on a material's box: "Set as preferred". Redrawn either way: NX has already flipped the box."""
         if row is not None and row.body is None and not row.is_unassigned:
             self._session.toggle_preferred(row.material_label)
         self._redraw_preferred()
@@ -256,7 +250,6 @@ class MaterialAssignmentPresenter:
         if item_id == PendingMenu.CLEAR_ALL:
             self._session.clear_pending()
         elif item_id == PendingMenu.REMOVE:
-            # A root row removes the whole entry; a body row just that body from it.
             entries = [t.entry for t in targets if t.row is None]
             body_ids = {t.row.body.id for t in targets if t.row is not None}
             self._session.remove_from_pending(entries, body_ids)
@@ -267,8 +260,7 @@ class MaterialAssignmentPresenter:
         self._render()
 
     def on_pending_state_changed(self, row: PendingRowRef | None) -> None:
-        """A click on an assignment entry's box: checks it, or unchecks it ("Remove as preferred"). The box of the
-        preferred-material entry itself does nothing: that entry is removed from its menu."""
+        """A click on an assignment entry's box toggles its preferred change."""
         if row is not None and row.row is None and isinstance(row.entry, PendingAssignment):
             self._session.toggle_preferred(row.entry.material.name)
         self._redraw_preferred()
@@ -302,8 +294,8 @@ class MaterialAssignmentPresenter:
         self._property_window.show(material)
 
     def _redraw_preferred(self) -> None:
-        """Both trees, whatever the session recorded: after a box click NX shows the box flipped, right or not."""
-        self._session.take_changes()  # both trees are redrawn below; the rest did not change
+        """Both trees, whatever the session recorded: NX shows a clicked box flipped, right or not."""
+        self._session.take_changes()
         self._view.show_assignment_tree(assignment_rows(self._session))
         self._view.show_pending_tree(pending_rows(self._session))
         self._view.reconcile()
@@ -326,5 +318,4 @@ class MaterialAssignmentPresenter:
             view.show_assignment_tree(assignment_rows(session))
         if Section.PENDING in changes:
             view.show_pending_tree(pending_rows(session))
-        # Last: a page NX rebuilt (after Apply, say) gets its columns back and its latest rows (`pages.py`).
         view.reconcile()
