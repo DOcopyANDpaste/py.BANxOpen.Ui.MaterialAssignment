@@ -181,6 +181,36 @@ def test_the_preferred_material_on_a_body_gets_no_extra_row():
     assert steel.text == "Steel" and steel.state == CHECKED and not steel.warning
 
 
+def test_a_pending_preferred_change_is_flagged_on_both_material_rows():
+    w = world(
+        [body("b1"), body("b2")],
+        library(PLAIN, STEEL),
+        assignments=[assigned("b1", "Steel"), assigned("b2", "Alu")],
+        preferred="HT805BLK",
+    )
+    s = opened(w)
+    s.toggle_preferred("Steel")
+
+    rows = {r.text: r for r in assignment_rows(s)}
+
+    assert rows["Steel"].columns[AssignmentColumn.PENDING] == s.text.flag_becomes_preferred
+    assert rows["Steel"].state == UNCHECKED  # the box shows the part as it is until Apply
+    assert rows["HT805BLK"].columns[AssignmentColumn.PENDING] == s.text.flag_no_longer_preferred
+    assert AssignmentColumn.PENDING not in rows["Alu"].columns
+
+
+def test_the_preferred_flag_follows_a_bodies_pending_count():
+    w = world([body("b1"), body("b2")], library(PLAIN, STEEL), assignments=[assigned("b2", "Steel")])
+    s = opened(w)
+    s.stage(MaterialPick(STEEL), ids("b1"))
+    s.toggle_preferred("Steel")
+
+    rows = {r.text: r for r in assignment_rows(s)}
+
+    assert rows["Steel"].columns[AssignmentColumn.PENDING] == "→ preferred"
+    assert rows[s.text.unassigned].columns[AssignmentColumn.PENDING] == "1 pending"
+
+
 def test_select_bodies_is_disabled_on_the_preferred_material_on_no_body():
     s = opened(world([body("b1")], library(PLAIN, STEEL), preferred="Unobtainium"))
     [preferred] = [g for g in assignment_groups(s) if g.material_label == "Unobtainium"]

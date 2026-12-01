@@ -97,6 +97,14 @@ class UiText:
     def group_pending_count(self, count: int) -> str:
         return f"{count} pending"
 
+    flag_becomes_preferred = "→ preferred"
+    """A material row's Pending column: Apply makes this material the part's preferred material."""
+    flag_no_longer_preferred = "→ no longer preferred"
+    """A material row's Pending column: the part's preferred material now, replaced on Apply."""
+
+    def join_flags(self, flags: list[str]) -> str:
+        return "; ".join(flags)
+
     # ---- Preferred material ----
 
     preferred_on_no_body = "0 (on no body)"

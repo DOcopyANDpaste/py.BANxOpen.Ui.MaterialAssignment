@@ -69,7 +69,7 @@ Add to pending (picked material [+ sheet metal row])
     ├─ Pending tab, Status column:  "Pending"  |  "Pending: <warning>"  |  "Pending — confirmed: <reason>"
     └─ Current Assignment tab: materials unchanged; Pending column flags the change
          body row  → "→ <new material [row]>"   (+ " (confirmed)" when a confirmation was given)
-         group row → "<n> pending"
+         group row → "<n> pending"   (+ "; → preferred" / "; → no longer preferred" for a pending preferred change)
 ```
 
 ### B. "Remove material" (Current Assignment tab, right-click)
@@ -109,7 +109,7 @@ Apply / OK
 │   │   │   │                                       the rest stay ("Not applied — <NX message>")
 │   │   │   └─ Failed ─────────────────────────────► all stay pending ("Not applied — <NX message>")
 │   │   └─ Re-read the part (the next entry is planned against what this one did)
-│   ├─ Then the preferred material, when it changes, to the part attribute Materials / MaterialPreferred
+│   ├─ Then the preferred material, when it changes, to the part attribute Materials / NX_MaterialPreferred
 │   │   ├─ Ok ─────────────────────────────────────► leaves Pending
 │   │   └─ Failed ─────────────────────────────────► stays pending, with NX's message
 │   ├─ One message: error if anything is still pending, info if everything applied but there were notes
@@ -155,13 +155,15 @@ On open
 
 ### F. Preferred material
 
-Each part has one preferred material, stored by name in the part attribute **Materials / MaterialPreferred**
+Each part has one preferred material, stored by name in the part attribute **Materials / NX_MaterialPreferred**
 (String). Other tools read that attribute. It is written after Apply's pending list, and only when it changes. If the
 part has no such attribute yet, it is created in the Materials category.
 
 - **Current Assignment** shows the part's value: its material row has the checked box and is listed first. The tab
-  does not change until Apply. The preferred material is a part-level value, so it is listed even when no body
-  carries it: a row with no bodies, "0 (on no body)" in the Bodies column, drawn in the warning colour.
+  boxes do not change until Apply; a pending change is flagged in the Pending column instead: "→ preferred" on the
+  material that becomes preferred, "→ no longer preferred" on the one it replaces (after "<n> pending" when bodies
+  are pending too). The preferred material is a part-level value, so it is listed even when no body carries it: a
+  row with no bodies, "0 (on no body)" in the Bodies column, drawn in the warning colour.
 - **Every change is pending.** *Set as preferred* (right-click in any of the three trees), or a click on a box:
   - a pending assignment of that material already in the list → that entry's box is checked;
   - otherwise → its own entry, "Preferred material: X", which you remove with *Remove from pending*.
@@ -247,7 +249,7 @@ The two `*_generated.py` files were transcribed from the C# Styler output, not g
 6. A part with one out-of-sync sheet metal body shows the open message and stages the sync.
 7. Properties opens the popup, and closing it returns to the dialog.
 8. Cancel with something pending asks first. After closing, the syslog (Help > Log File) has no errors.
-9. Preferred material, on a part with no MaterialPreferred attribute:
+9. Preferred material, on a part with no NX_MaterialPreferred attribute:
    - stage an assignment and Apply → refused until a material is set as preferred;
    - Set as preferred on a material no body has → its own pending entry; Apply writes it (File > Properties >
      Attributes, Materials category). Ctrl+Z takes back the attribute change on its own ("Set Preferred Material");

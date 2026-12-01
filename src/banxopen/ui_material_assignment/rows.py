@@ -3,7 +3,6 @@ writes these to the blocks as they are."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -28,8 +27,6 @@ from banxopen.ui_material_assignment.pending import (
 )
 from banxopen.ui_material_assignment.session import AssignmentSession, MaterialPick, same_name
 from banxopen.ui_material_assignment.text import UiText
-
-_log = logging.getLogger(__name__)
 
 Column = tuple[int, str, int]
 """(id, title, width)."""
@@ -259,19 +256,27 @@ def assignment_groups(session: AssignmentSession) -> tuple[AssignmentRowRef, ...
 
 def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRef], ...]:
     """The part's real materials, with what the pending list is about to change beside each body. Each material's box
-    shows the part's preferred material as it is now: a change to it is pending, not shown here."""
+    shows the part's preferred material as it is now; a pending change to it is flagged in the Pending column, on the
+    material that becomes preferred and on the one it replaces."""
     text = session.text
     support = session.support
     preference = session.part_preference
     pending = _pending_by_body(session.pending)
+    new_preferred = session.pending_preferred
     rows: list[TreeRow[AssignmentRowRef]] = []
     for group in assignment_groups(session):
         count = sum(1 for b in group.bodies if b.id in pending)
         # The part's preferred material on no body: allowed, but not recommended, so always flagged.
         on_no_body = not group.is_unassigned and group.assignment_count == 0
         columns = {AssignmentColumn.COUNT: text.preferred_on_no_body if on_no_body else str(group.assignment_count)}
-        if count:
-            columns[AssignmentColumn.PENDING] = text.group_pending_count(count)
+        flags = [text.group_pending_count(count)] if count else []
+        if new_preferred is not None and not group.is_unassigned:
+            if same_name(group.material_label, new_preferred):
+                flags.append(text.flag_becomes_preferred)
+            elif same_name(group.material_label, session.part_preferred):
+                flags.append(text.flag_no_longer_preferred)
+        if flags:
+            columns[AssignmentColumn.PENDING] = text.join_flags(flags)
         if session.show_grade_column:
             columns[AssignmentColumn.GRADE] = support.grade_for_material(group.material_label, preference)
         children: list[TreeRow[AssignmentRowRef]] = []
@@ -292,14 +297,6 @@ def assignment_rows(session: AssignmentSession) -> tuple[TreeRow[AssignmentRowRe
         state = None
         if not group.is_unassigned:
             state = CHECKED if same_name(group.material_label, session.part_preferred) else UNCHECKED
-        _log.warning(
-            "TRACE preferred: row '%s' bodies=%d state=%s warning=%s (part_preferred=%r)",
-            group.material_label,
-            group.assignment_count,
-            state,
-            on_no_body,
-            session.part_preferred,
-        )
         rows.append(TreeRow(group.material_label, group, columns, tuple(children), state, warning=on_no_body))
     return tuple(rows)
 

@@ -763,8 +763,6 @@ class AssignmentSession:
             preferred = target if target is not None and not same_name(target, self.part_preferred) else None
         else:
             preferred = self._staged_preferred
-        _log.warning("TRACE preferred: Apply writes %r (part has %r, staged %r, sheet metal part %s)",
-                     preferred, self.part_preferred, self._staged_preferred, self.is_sheet_metal_part)  # fmt: skip
         if preferred is None:
             return False
         result = self._materials.set_preferred_material(preferred)
@@ -902,7 +900,6 @@ class AssignmentSession:
         self.bodies = tuple(self._materials.bodies())
         self.assignments = self._materials.current_assignments()
         self.part_preferred = self._materials.preferred_material()
-        _log.warning("TRACE preferred: session read part_preferred=%r", self.part_preferred)
         # Only sheet metal parts have preferences worth reading; asking any other part only logs a read failure.
         has_sheet_metal = any(b.kind is BodyKind.SHEET_METAL for b in self.bodies)
         self.part_preference = (
