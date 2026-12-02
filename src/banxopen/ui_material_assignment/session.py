@@ -1,15 +1,4 @@
-"""The Material Assignment dialog's state and gestures, NX-free.
-
-Changes are staged. "Add to pending" and "Remove material" only list the change in the pending list; the part is not
-touched, so the current-assignment tree keeps showing what the bodies really have. A body has at most one pending
-change, and the latest action replaces an earlier one. Apply/OK apply the pending list, and Apply is final: whatever
-does not apply stays pending with the reason. Cancel, "Remove from pending" and "Clear all pending" only drop entries.
-The decision tree is in README.md.
-
-What a rule allows, what needs confirming, the sheet metal conflict and every per-body reason come from the libraries
-(`MaterialAssignmentService`, `SheetMetalAssignmentSupport`) and are shown as they word them. What is left here is the
-pending list itself: what is staged, replaced and reported, which is this dialog's design.
-"""
+"""The dialog's state and gestures (the pending list), NX-free. Decision tree: README.md, Assignment logic."""
 
 from __future__ import annotations
 
@@ -33,6 +22,7 @@ from banxopen.materials import (
     MaterialsCodes,
     MaterialsText,
     OutcomeStatus,
+    same_text,
 )
 from banxopen.sheetmetal import (
     NO_FILTER,
@@ -53,12 +43,14 @@ from banxopen.ui_material_assignment.pending import (
     PendingBodyRow,
     PendingBodyStatus,
     PendingEntry,
+    PendingPreferred,
     PendingRemoval,
     claims_by_body,
     for_sheet_metal,
     removal_of,
     without_bodies,
 )
+from banxopen.ui_material_assignment.search import NO_SEARCH, MaterialSearch
 from banxopen.ui_material_assignment.text import UiText
 
 _log = logging.getLogger(__name__)
@@ -79,7 +71,7 @@ class SheetMetalPort(Protocol):
     @property
     def standard_selection(self) -> SheetMetalStandardSelection: ...
     def read_part_preference(self) -> SheetMetalPartPreference | None: ...
-    def body_thickness_of(self, body_id: BodyId) -> float | None: ...
+    def body_thicknesses(self, body_ids: Iterable[BodyId]) -> Mapping[BodyId, float | None]: ...
     def set_preferences(self, row: SheetMetalMaterialRow) -> OperationResult[str]: ...
 
 
@@ -94,10 +86,17 @@ class AssignmentServices:
 
 
 @dataclass(frozen=True, slots=True)
+class AssignmentSettings:
+    """The dialog's switchable policies."""
+
+    warn_preferred_not_in_part: bool = True
+    """Warn when the preferred material is on no body after Apply (when set, and in the Apply report)."""
+
+
+@dataclass(frozen=True, slots=True)
 class MaterialPick:
-    """A material tree row: a physical material, or one of its rows in the sheet metal standards file, which is what
-    the part's Sheet Metal Preferences are set to. A row carries the physical material it is made of, since that is
-    what the bodies are assigned."""
+    """A material tree row: a physical material, or one of its sheet metal standards rows (with the material it is
+    made of, which is what bodies are assigned)."""
 
     material: Material
     row: SheetMetalMaterialRow | None = None
@@ -117,15 +116,17 @@ class Section(Enum):
     PENDING = "pending"
 
 
-def same_name(a: str | None, b: str | None) -> bool:
-    return a is not None and b is not None and a.casefold() == b.casefold()
-
-
 class AssignmentSession:
-    """One dialog session. Every gesture says what it shows through `Dialogs` and records what it changed (see
-    `take_changes`); the presenter redraws from the properties below."""
+    """One dialog session. Each gesture talks to the user through `Dialogs`, records what it changed
+    (`take_changes`), and reads the part once (`rescan` at its start)."""
 
-    def __init__(self, services: AssignmentServices, dialogs: Dialogs, text: UiText | None = None) -> None:
+    def __init__(
+        self,
+        services: AssignmentServices,
+        dialogs: Dialogs,
+        text: UiText | None = None,
+        settings: AssignmentSettings | None = None,
+    ) -> None:
         self._materials = services.materials
         self._sheet_metal = services.sheet_metal
         self._support = services.support
@@ -134,17 +135,18 @@ class AssignmentSession:
         self._sheet_metal_text = services.sheet_metal_text
         self._dialogs = dialogs
         self.text = text or UiText.DEFAULT
+        self.settings = settings or AssignmentSettings()
         self.support = services.support
         self.show_grade_column = services.is_sheet_metal_application
-        """The current-assignment tree's SheetMetal Grade column: in the NX Sheet Metal application only."""
 
         self.libraries: tuple[MaterialLibraryReference, ...] = ()
         self.current_reference: MaterialLibraryReference | None = None
         self.library: MaterialLibrary | None = None
         self.selected_pick: MaterialPick | None = None
+        self.search: MaterialSearch = NO_SEARCH
+        """The search box's words. Kept across libraries, refreshes and Clear Selections (which clears the filters)."""
 
-        # Only meaningful while a sheet metal library is selected: the standards file rows made of its materials, the
-        # filters the user set on them, and the rows those filters leave.
+        # Sheet metal library only: its standards rows, the user's filters, and the rows they leave.
         self.is_sheet_metal_library = False
         self.library_rows: tuple[SheetMetalMaterialRow, ...] = ()
         self.filter: SheetMetalRowFilter = NO_FILTER
@@ -159,6 +161,12 @@ class AssignmentSession:
 
         self.pending: list[PendingEntry] = []
         """At most one PendingRemoval (first), any number of PendingAssignment; each body in at most one entry."""
+
+        self.part_preferred: str | None = None
+        """The part's preferred-material attribute, re-read with the bodies. What the current-assignment tree checks:
+        it never changes before Apply."""
+        self._staged_preferred: str | None = None
+        """The preferred-material change the user staged. Unused on a sheet metal part, where it follows the body."""
 
         self._filter_seeded = False
         self._initial_sync_checked = False
@@ -176,7 +184,8 @@ class AssignmentSession:
     # ---- Lifecycle ----
 
     def show(self) -> None:
-        """The dialog was shown. This may fire again on a tab switch, so the library and filters in use are kept."""
+        """May fire again (tab switch): the library and filters in use are kept."""
+        self._materials.rescan()
         self.libraries = tuple(self._materials.list_libraries())
         self._changed(Section.LIBRARIES)
         self._refresh_body_state()
@@ -193,9 +202,10 @@ class AssignmentSession:
         return next((i for i, r in enumerate(self.libraries) if r.id == current.id), None)
 
     def apply(self, selected_ids: Sequence[BodyId]) -> bool:
-        """Apply. With nothing pending and a sheet metal material picked, applies that instead. False keeps the dialog
-        from treating it as done."""
-        if self.pending:
+        """Applies the pending list, or with none, a picked sheet metal material. False: not done."""
+        if self.has_changes:
+            if not self._preferred_ready():
+                return False
             self._commit()
             return True
         pick = self.picked_sheet_metal_material()
@@ -205,26 +215,29 @@ class AssignmentSession:
         return False
 
     def ok(self, selected_ids: Sequence[BodyId]) -> bool:
-        """OK: True lets the dialog close. An empty pending list is a normal end. A picked sheet metal material is
-        applied as Apply would when it has somewhere to go; with bodies in the part but none selected there is nothing
-        for it to go on, so OK just closes. Anything left pending keeps the dialog open, to show what did not apply."""
-        if self.pending:
-            return self._commit()
+        """True lets the dialog close; anything left pending keeps it open (README: C. Apply / OK)."""
+        if self.has_changes:
+            return self._preferred_ready() and self._commit()
         pick = self.picked_sheet_metal_material()
         if pick is not None and (selected_ids or not self.part_has_solid):
             return self._apply_picked(pick, selected_ids)
         return True
 
     def cancel(self) -> bool:
-        """Cancel or close: True lets the dialog close. Apply is final, so nothing applied is reverted; pending changes
-        were never applied, so they are discarded after a warning."""
-        if self.pending and not self._dialogs.ask(self.text.discard_pending(len(self.pending))):
+        """True lets the dialog close. Pending changes are discarded after a warning; nothing applied is reverted."""
+        count = self.pending_count
+        if count and not self._dialogs.ask(self.text.discard_pending(count)):
             return False
         self.pending.clear()
+        self._staged_preferred = None
         return True
 
     def refresh(self) -> None:
         """Re-reads the part. Pending entries only lose bodies that are gone; Apply re-plans the rest."""
+        self._materials.rescan()
+        self._reload()
+
+    def _reload(self) -> None:
         self._refresh_body_state()
         present = {b.id for b in self.bodies}
         gone = [i for e in self.pending for i in e.body_ids if i not in present]
@@ -239,22 +252,20 @@ class AssignmentSession:
             return
         self.current_reference = reference
         self.library = self._materials.load_library(reference)
-        # The Sheet Metal Preferences only mean anything for materials that can go on sheet metal bodies.
+        self.assignments = self._materials.current_assignments()  # resolved against the new library
         self.is_sheet_metal_library = self._materials.is_sheet_metal_library(reference.id)
         self.library_rows = (
             self._support.rows_for_library(m.name for m in self.library.materials)
             if self.is_sheet_metal_library
             else ()
         )
-        # The first sheet metal library starts from the part's own preferences row; after that the user's filters
-        # stand.
+        # The first sheet metal library starts from the part's preferences row; after that the user's filters stand.
         if self.is_sheet_metal_library and not self._filter_seeded:
             preference = self.part_preference
             in_use = preference if preference is not None and preference.is_material_table_entry else None
             self.filter = self._support.default_filter(in_use, self.library_rows)
             self._filter_seeded = True
         self._refresh_material_tree()
-        # Resolution against the new library can change which bodies have a resolved material.
         self._changed(Section.FILTERS, Section.ASSIGNMENTS)
 
     def set_filter(self, row_filter: SheetMetalRowFilter) -> None:
@@ -265,23 +276,46 @@ class AssignmentSession:
     def clear_filter(self) -> None:
         self.set_filter(NO_FILTER)
 
+    def set_search(self, text: str | None) -> None:
+        """Narrows the material tree as the user types. Unchanged words redraw nothing (a keystroke that only adds a
+        space, say)."""
+        search = MaterialSearch.parse(text)
+        if search == self.search:
+            return
+        self.search = search
+        # Only the tree: the filter dropdowns stay as they are. The rebuilt tree has no selection, so neither do we.
+        self.selected_pick = None
+        self._changed(Section.MATERIALS)
+
     def material_tree(self) -> tuple[tuple[MaterialCategoryNode, ...], Mapping[str, tuple[SheetMetalMaterialRow, ...]]]:
-        """The categories to show and, for a sheet metal library, the rows to list under each physical material (by
-        case-folded name). With no filter every physical material is listed, so one with no row can still go on a plain
-        solid; with a filter, only the materials that still have a row are."""
+        """The categories, and for a sheet metal library the rows under each material (by case-folded name). A filter
+        hides materials with no row left; with none, every material is listed. The search then keeps the materials
+        and rows it matches; a material whose rows all fail goes with them."""
         library = self.library
         if library is None:
             return (), {}
+        search = self.search
         if not self.is_sheet_metal_library:
-            return self._materials.category_tree(library), {}
+            materials = tuple(m for m in library.materials if search.matches_material(m))
+            return self._materials.category_tree(dataclasses.replace(library, materials=materials)), {}
+        by_name = {m.name.casefold(): m for m in library.materials}
         rows_by_material: dict[str, list[SheetMetalMaterialRow]] = {}
         for row in self.filtered_rows:
-            rows_by_material.setdefault(row.physical_material_name.casefold(), []).append(row)
-        materials = (
-            library.materials
-            if self.filter.is_empty
-            else tuple(m for m in library.materials if m.name.casefold() in rows_by_material)
-        )
+            key = row.physical_material_name.casefold()
+            parent = by_name.get(key)
+            if parent is not None and search.matches_row(parent, row):
+                rows_by_material.setdefault(key, []).append(row)
+        has_rows = {r.physical_material_name.casefold() for r in self.filtered_rows}
+
+        def listed(m: Material) -> bool:
+            key = m.name.casefold()
+            if key in rows_by_material:
+                return True
+            if not self.filter.is_empty or key in has_rows:
+                return False  # filtered out, or every row of it failed the search
+            return search.matches_material(m)  # no row at all: listed on its own name
+
+        materials = tuple(m for m in library.materials if listed(m))
         categories = self._materials.category_tree(dataclasses.replace(library, materials=materials))
         return categories, {k: tuple(v) for k, v in rows_by_material.items()}
 
@@ -292,11 +326,10 @@ class AssignmentSession:
         library = self.library
         if library is None or name is None:
             return None
-        return next((m for m in library.materials if same_name(m.name, name)), None)
+        return next((m for m in library.materials if same_text(m.name, name)), None)
 
     def picked_sheet_metal_material(self) -> MaterialPick | None:
-        """What Apply/OK act on when nothing is pending: the row selected in the material tree, else the only row the
-        filters leave. None outside a sheet metal library, or when no single row is picked."""
+        """What Apply/OK act on when nothing is pending: the selected row, else the only row the filters leave."""
         if not self.is_sheet_metal_library or self.library is None:
             return None
         if self.selected_pick is not None and self.selected_pick.row is not None:
@@ -313,12 +346,9 @@ class AssignmentSession:
         if not self.is_sheet_metal_library:
             self.filtered_rows = ()
         else:
-            # A value the other filters no longer allow falls back to "(Any)".
             self.filter = normalized(self.filter, self.library_rows)
-            # The row rule follows the Standard, so the rows it offers are the rows the tree shows.
             self._sheet_metal.standard_selection.selected = self.filter.standard
             self.filtered_rows = self.filter.apply(self.library_rows)
-        # A rebuilt tree invalidates the previously picked material.
         self.selected_pick = None
         self._changed(Section.MATERIALS, Section.FILTERS)
 
@@ -353,11 +383,12 @@ class AssignmentSession:
     # ---- Staging an assignment ----
 
     def stage(self, pick: MaterialPick, selected_ids: Sequence[BodyId]) -> bool:
-        """Plans the selected bodies against `pick`, asks the confirmations its rules need, and adds what will be
-        assigned to the pending list. A body that already has the material is not staged, and an earlier pending
-        change to it is dropped: assigning what it has means leaving it as it is. Blocked and declined bodies are
-        reported, not staged, and keep any earlier pending claim. Only the staged bodies leave their earlier entry, so
-        a body is never claimed twice. False when nothing was staged."""
+        """Add to pending (README: A). False when nothing was staged."""
+        if self.is_sheet_metal_library and pick.row is None:
+            # A sheet metal library assigns its rows (standard, grade, thickness), never the bare grade.
+            self._dialogs.show_error(self.text.pick_sheet_metal_option(pick.material.name))
+            return False
+        self._materials.rescan()
         targets = self._selected_targets(selected_ids)
         if targets is None:
             return False
@@ -403,14 +434,12 @@ class AssignmentSession:
             )
             if rows:
                 staged = dataclasses.replace(entry, rows=rows, confirmed=frozenset(confirmed))
-                # A pending removal being replaced is worth saying: the user may not expect the body to keep a material.
                 replaced = [
                     text.body_line(r.body.name, self.text.pending_removal_replaced)
                     for r in rows
                     if isinstance(claims.get(r.body.id), PendingRemoval)
                 ]
                 self.pending = [*without_bodies(self.pending, set(staged.body_ids)), staged]
-                # Warnings never stop an assignment, but they are the only thing the user would otherwise never see.
                 warnings = [
                     text.body_line(r.body.name, r.message)
                     for r in rows
@@ -422,22 +451,19 @@ class AssignmentSession:
         return staged is not None
 
     def _already_has(self, body: BodyInfo, pick: MaterialPick) -> bool:
-        """True when assigning `pick` would change nothing: the body has the material and, for a sheet metal body with
-        a row picked, the part's preferences already are that row."""
-        if not same_name(self._material_of(body.id), pick.material.name):
+        """True when assigning `pick` would change nothing (for sheet metal, the preferences already are its row)."""
+        if not same_text(self._material_of(body.id), pick.material.name):
             return False
         row = pick.row
         if row is None or body.kind is not BodyKind.SHEET_METAL:
             return True
         current = self.part_preference.row if self.part_preference is not None else None
-        return current is not None and same_name(current.name, row.name)
+        return current is not None and same_text(current.name, row.name)
 
     def _checked_entry(self, pick: MaterialPick, targets: Sequence[BodyInfo]) -> PendingAssignment | None:
-        """Plans `targets`, and refuses a sheet metal body with no row picked, or a second sheet metal material, before
-        anything is staged. None, after saying why, when the entry is refused."""
+        """The planned entry, or None after saying why: a sheet metal body with no row picked, or a conflict."""
         entry = self._plan(pick.material, pick.row, targets)
-        # The preferences are set to the row the user picks, never one guessed from the physical material. Bodies a rule
-        # already blocks are left to that rule's own message.
+        # Never guess a row from the material. Bodies a rule blocks keep that rule's message.
         if pick.row is None and any(
             r.body.kind is BodyKind.SHEET_METAL and r.status is not PendingBodyStatus.BLOCKED for r in entry.rows
         ):
@@ -450,8 +476,7 @@ class AssignmentSession:
         return entry
 
     def _ask_confirmations(self, entry: PendingAssignment) -> set[BodyId]:
-        """One question for the entry's bodies whose rules want confirmation (a reassignment, a coating mismatch, a row
-        at another thickness than the body); all or nothing. Declined bodies are reported and not staged."""
+        """One all-or-nothing question for the bodies whose rules want confirmation; the ids confirmed."""
         needing = [r for r in entry.rows if r.status is PendingBodyStatus.NEEDS_CONFIRMATION]
         if not needing:
             return set()
@@ -471,8 +496,7 @@ class AssignmentSession:
         *,
         only_already: bool,
     ) -> None:
-        """One message for what the pending tree does not show: bodies left out and why, removals replaced, warnings.
-        A clean add needs none."""
+        """One message for what the pending tree does not show; none for a clean add."""
         text = self.text
         sections = [
             text.section(header, lines)
@@ -496,8 +520,7 @@ class AssignmentSession:
     # ---- Staging a removal ----
 
     def stage_removal(self, body_ids: Sequence[BodyId]) -> None:
-        """Adds the bodies to the pending removal. A body with no material is skipped; a body pending an assignment has
-        it replaced by the removal, and the user is told."""
+        """Remove material (README: B)."""
         if not body_ids:
             self._dialogs.show_error(self.text.select_bodies_to_remove)
             return
@@ -541,15 +564,129 @@ class AssignmentSession:
 
     # ---- Removing from pending (the part is not touched) ----
 
-    def remove_from_pending(self, entries: Collection[PendingEntry], body_ids: Collection[BodyId]) -> None:
-        """A whole entry for each of `entries`; just the body for each of `body_ids`."""
+    def remove_from_pending(
+        self, entries: Collection[PendingEntry | PendingPreferred], body_ids: Collection[BodyId]
+    ) -> None:
+        """Drops whole `entries` and single `body_ids`. A removed checked entry leaves its preferred change pending."""
+        if any(isinstance(e, PendingPreferred) for e in entries):
+            self._staged_preferred = None
         kept = [e for e in self.pending if not any(e is x for x in entries)]
         self.pending = without_bodies(kept, set(body_ids))
         self._changed(Section.PENDING, Section.ASSIGNMENTS)
 
     def clear_pending(self) -> None:
         self.pending = []
+        self._staged_preferred = None
         self._changed(Section.PENDING, Section.ASSIGNMENTS)
+
+    # ---- Preferred material (README: F) ----
+
+    @property
+    def is_sheet_metal_part(self) -> bool:
+        return any(b.kind is BodyKind.SHEET_METAL for b in self.bodies)
+
+    @property
+    def pending_preferred(self) -> str | None:
+        """The preferred material Apply will write, or None when it does not change."""
+        if not self.is_sheet_metal_part:
+            return self._staged_preferred
+        target, claimed = self._sheet_metal_preferred()
+        if target is None:
+            return None
+        return target if claimed or not same_text(target, self.part_preferred) else None
+
+    @property
+    def effective_preferred(self) -> str | None:
+        """What the part's preferred material will be after Apply."""
+        if self.is_sheet_metal_part:
+            return self._sheet_metal_preferred()[0]
+        return self._staged_preferred or self.part_preferred
+
+    @property
+    def preferred_changed(self) -> bool:
+        """True when Apply will write the attribute (never to clear it: the save gate refuses that)."""
+        effective = self.effective_preferred
+        return effective is not None and not same_text(effective, self.part_preferred)
+
+    @property
+    def preferred_on_entry(self) -> bool:
+        """True when a pending assignment carries the pending preferred material, so its box shows the change."""
+        preferred = self.pending_preferred
+        return preferred is not None and any(
+            isinstance(e, PendingAssignment) and same_text(e.material.name, preferred) for e in self.pending
+        )
+
+    @property
+    def pending_count(self) -> int:
+        """Pending entries as the pending tree shows them: the preferred change counts when it is its own entry."""
+        own = self.pending_preferred is not None and not self.preferred_on_entry
+        return len(self.pending) + (1 if own else 0)
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.pending) or self.preferred_changed
+
+    def can_unset_preferred(self, material: str) -> bool:
+        """True when `material` is preferred by a pending change. The part's own value cannot be unset."""
+        return (
+            not self.is_sheet_metal_part
+            and self._staged_preferred is not None
+            and same_text(material, self._staged_preferred)
+        )
+
+    def toggle_preferred(self, material: str) -> None:
+        """The menu's Set as preferred, or Remove as preferred on the material that already is the preferred one."""
+        if self.can_unset_preferred(material):
+            self.drop_preferred_change()
+        else:
+            self.set_preferred(material)
+
+    def set_preferred(self, material: str) -> None:
+        """Stages `material` as preferred. The part's own value drops the change; ignored on a sheet metal part."""
+        self._changed(Section.PENDING, Section.ASSIGNMENTS)
+        if self.is_sheet_metal_part:
+            _log.debug("Set as preferred ignored: on a sheet metal part it follows the sheet metal body.")
+            return
+        if same_text(material, self.part_preferred):
+            self._staged_preferred = None
+            return
+        self._staged_preferred = material
+        if self.settings.warn_preferred_not_in_part and not self._on_a_body_after_apply(material):
+            self._dialogs.show_info(self.text.title, self.text.preferred_not_on_any_body(material))
+
+    def drop_preferred_change(self) -> None:
+        self._staged_preferred = None
+        self._changed(Section.PENDING, Section.ASSIGNMENTS)
+
+    def _sheet_metal_preferred(self) -> tuple[str | None, bool]:
+        """(the sheet metal material after Apply, whether a pending change decides it)."""
+        claims = claims_by_body(self.pending)
+        sheet_metal = [b for b in self.bodies if b.kind is BodyKind.SHEET_METAL]
+        for b in sheet_metal:
+            claim = claims.get(b.id)
+            if claim is not None:
+                return (claim.material.name if isinstance(claim, PendingAssignment) else None), True
+        return (self._material_of(sheet_metal[0].id) if sheet_metal else None), False
+
+    def _on_a_body_after_apply(self, material: str) -> bool:
+        claims = claims_by_body(self.pending)
+        for b in self.bodies:
+            claim = claims.get(b.id)
+            after = (
+                (claim.material.name if isinstance(claim, PendingAssignment) else None)
+                if claim is not None
+                else self._material_of(b.id)
+            )
+            if same_text(after, material):
+                return True
+        return False
+
+    def _preferred_ready(self) -> bool:
+        """The save gate: False, after saying so, when no preferred material would be defined."""
+        if self.effective_preferred is not None:
+            return True
+        self._dialogs.show_error(self.text.preferred_required(self.is_sheet_metal_part))
+        return False
 
     # ---- Sheet Metal Preferences without bodies ----
 
@@ -561,11 +698,10 @@ class AssignmentSession:
         return result.ok
 
     def _apply_picked(self, pick: MaterialPick, selected_ids: Sequence[BodyId]) -> bool:
-        """With bodies selected, assigns the picked sheet metal material as "Add to pending" then Apply would. With none
-        it sets only the preferences, after a warning, but only on a part with no solid body: once there are bodies,
-        the preferences go with their material, so they are never set on their own."""
+        """Add to pending, then Apply. With no body selected, sets only the preferences, and only on a part with no
+        solid body."""
         if selected_ids:
-            return self.stage(pick, selected_ids) and self._commit()
+            return self.stage(pick, selected_ids) and self._preferred_ready() and self._commit()
         row = pick.row
         assert row is not None, "a picked sheet metal material always has its row"
         if self.part_has_solid:
@@ -577,9 +713,8 @@ class AssignmentSession:
     # ---- Committing ----
 
     def _commit(self) -> bool:
-        """Applies every pending change: the removal first, then each assignment in order, each re-planned against the
-        part as it now stands. The confirmations each entry was given are reused; a body that newly needs one is asked.
-        A body that is not changed stays pending with the reason. True when nothing is left pending."""
+        """Applies the pending list (README: C). True when nothing is left pending."""
+        self._materials.rescan()
         self._refresh_body_state()
         left: list[PendingEntry] = []
         report: list[str] = []
@@ -589,15 +724,41 @@ class AssignmentSession:
         for entry in [e for e in self.pending if isinstance(e, PendingAssignment)]:
             self._commit_assignment(entry, left, report)
         self.pending = left
+        preferred_failed = self._commit_preferred(report)
 
         if report:
             details = self.text.join_sections(report)
-            if left:
+            if left or preferred_failed:
                 self._dialogs.show_error(self.text.still_pending(details))
             else:
                 self._dialogs.show_info(self.text.title, self.text.applied_with_notes(details))
-        self.refresh()
-        return not left
+        self._reload()
+        return not left and not preferred_failed
+
+    def _commit_preferred(self, report: list[str]) -> bool:
+        """Writes the preferred material (on a sheet metal part, what the body has now). True when the write failed."""
+        if self.is_sheet_metal_part:
+            target = self._sheet_metal_material_now()
+            preferred = target if target is not None and not same_text(target, self.part_preferred) else None
+        else:
+            preferred = self._staged_preferred
+        if preferred is None:
+            return False
+        result = self._materials.set_preferred_material(preferred)
+        if not result.ok:
+            report.append(self.text.entry_report(self.text.preferred_entry(preferred), [result.message or ""]))
+            return True
+        self._staged_preferred = None
+        self.part_preferred = preferred
+        if self.settings.warn_preferred_not_in_part and not any(
+            same_text(a.material_name, preferred) for a in self.assignments.values()
+        ):
+            report.append(self.text.preferred_not_on_any_body_after_apply(preferred))
+        return False
+
+    def _sheet_metal_material_now(self) -> str | None:
+        sheet_metal = next((b for b in self.bodies if b.kind is BodyKind.SHEET_METAL), None)
+        return self._material_of(sheet_metal.id) if sheet_metal is not None else None
 
     def _commit_removal(self, removal: PendingRemoval, left: list[PendingEntry], report: list[str]) -> None:
         present, lines = self._still_present(removal)
@@ -631,7 +792,7 @@ class AssignmentSession:
             report.append(self.text.entry_report(self._support.label(old.material.name, old.row), lines))
 
     def _apply(self, entry: PendingAssignment, confirmed: set[BodyId]) -> OperationResult[AssignmentReport]:
-        """Applies the entry; a body that newly needs confirmation is asked once, and a yes is added to `confirmed`."""
+        """Applies the entry, asking once for bodies that newly need confirmation (a yes joins `confirmed`)."""
         variant = entry.row.name if entry.row is not None else None
         ids = list(entry.body_ids)
         result = self._materials.apply(entry.material, ids, variant=variant, confirmed=frozenset(confirmed))
@@ -648,8 +809,7 @@ class AssignmentSession:
     def _not_applied(
         self, entry: PendingEntry, report: AssignmentReport | None, lines: list[str]
     ) -> list[PendingBodyRow]:
-        """The entry's rows the apply or clear left behind, each with its reason, and a report line per body that has
-        something to say (the reason, or a warning on one that took)."""
+        """The rows left behind, with their reasons; appends a report line per body with something to say."""
         text = self._materials_text
         outcomes = {o.body_id: o for o in report.outcomes} if report is not None else {}
         failed: list[PendingBodyRow] = []
@@ -684,7 +844,6 @@ class AssignmentSession:
         selected = set(selected_ids)
         targets = [b for b in self.bodies if b.id in selected]
         if not targets:
-            # The selection resolved to nothing this scan knows about: the part changed under the dialog.
             self._dialogs.show_error(self.text.selection_not_in_part)
             return None
         return targets
@@ -698,8 +857,7 @@ class AssignmentSession:
     def _find_conflict(
         self, material: Material, row: SheetMetalMaterialRow | None, targets: Sequence[BodyInfo]
     ) -> str | None:
-        """A body pending an assignment counts as that entry's material and row, and the pending removal as having
-        none, since that is what each will have."""
+        """Pending bodies count as what they will have after Apply."""
 
         def part_row() -> SheetMetalMaterialRow | None:
             return self.part_preference.row if self.part_preference is not None else None
@@ -717,32 +875,26 @@ class AssignmentSession:
     def _refresh_body_state(self) -> None:
         self.bodies = tuple(self._materials.bodies())
         self.assignments = self._materials.current_assignments()
-        # Only sheet metal parts have preferences worth reading; asking any other part only logs a read failure.
-        has_sheet_metal = any(b.kind is BodyKind.SHEET_METAL for b in self.bodies)
+        self.part_preferred = self._materials.preferred_material()
+        sheet_metal = [b.id for b in self.bodies if b.kind is BodyKind.SHEET_METAL]
+        # Any other part would only log a failed read.
         self.part_preference = (
-            self._sheet_metal.read_part_preference() if self._is_sheet_metal_application or has_sheet_metal else None
+            self._sheet_metal.read_part_preference() if self._is_sheet_metal_application or sheet_metal else None
         )
         preference = self.part_preference
-        self.preference_checks = (
-            {
-                b.id: self._support.check_body(
-                    self._material_of(b.id), self._sheet_metal.body_thickness_of(b.id), preference
-                )
-                for b in self.bodies
-                if b.kind is BodyKind.SHEET_METAL
+        if preference is None:
+            self.preference_checks = {}
+        else:
+            thicknesses = self._sheet_metal.body_thicknesses(sheet_metal)
+            self.preference_checks = {
+                i: self._support.check_body(self._material_of(i), thicknesses.get(i), preference) for i in sheet_metal
             }
-            if preference is not None
-            else {}
-        )
         self._changed(Section.ASSIGNMENTS)
 
     # ---- On open ----
 
     def check_on_open(self) -> tuple[BodyId, ...] | None:
-        """Call after `show`. On the first show only, when the part's Sheet Metal Preferences name a material: says
-        which sheet metal bodies are not in sync with them. With a single sheet metal body whose material is what
-        disagrees, the preferences row is staged for it, so Apply syncs them; when it cannot be staged, the body is
-        returned to be put in the selection instead. Several sheet metal bodies are left to the multi-body check."""
+        """After the first `show` (README: E). The bodies to put in the selection, if any."""
         if self._initial_sync_checked:
             return None
         self._initial_sync_checked = True
@@ -779,16 +931,14 @@ class AssignmentSession:
         return select
 
     def _stage_preference_sync(self, body: BodyInfo, row: SheetMetalMaterialRow) -> bool:
-        """Stages `row`, and the material it is made of, for `body` without asking anything. Replacing the body's
-        material is what syncing means, so a reassignment confirmation counts as given; any other confirmation is left
-        for Apply to ask. False, staging nothing, when the library does not list the material or a rule blocks it."""
+        """Stages `row` for `body` without asking: a reassignment counts as confirmed, anything else is asked at Apply.
+        False when the library lacks the material or a rule blocks it."""
         material = self.material_named(row.physical_material_name)
         if material is None:
             return False
         planned = self._materials.plan(material, [body.id], variant=row.name)
         if planned.blocked:
             return False
-        # Confirmation is per body, not per rule: pre-confirmed only when reassignment is all it needs confirming.
         only_reassignment = all(
             o.reason_code == MaterialsCodes.REASSIGN
             for e in planned.plan.body_evaluations
@@ -803,15 +953,14 @@ class AssignmentSession:
 
 
 def normalized(row_filter: SheetMetalRowFilter, rows: Sequence[SheetMetalMaterialRow]) -> SheetMetalRowFilter:
-    """Each value the other filters no longer offer becomes "any"; a kept value takes the option's own spelling (and,
-    for thickness, the option within tolerance), as a dropdown refilled with the options would read back."""
+    """Each value the other filters no longer offer becomes "any"; a kept value takes the option's own spelling."""
 
     def keep(value: Any, options: Sequence[Any], same: Callable[[Any, Any], bool]) -> Any:
         return next((o for o in options if same(o, value)), None) if value is not None else None
 
     return SheetMetalRowFilter(
-        keep(row_filter.standard, row_filter.standard_options(rows), same_name),
-        keep(row_filter.physical_material_name, row_filter.physical_material_options(rows), same_name),
+        keep(row_filter.standard, row_filter.standard_options(rows), same_text),
+        keep(row_filter.physical_material_name, row_filter.physical_material_options(rows), same_text),
         keep(row_filter.thickness, row_filter.thickness_options(rows), thickness_matches),
-        keep(row_filter.bend_radius, row_filter.bend_radius_options(rows), same_name),
+        keep(row_filter.bend_radius, row_filter.bend_radius_options(rows), same_text),
     )

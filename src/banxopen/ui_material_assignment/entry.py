@@ -1,6 +1,6 @@
 """The tool's entry: build the session context and the libraries once per launch, then show the dialog. Wiring only."""
 
-# NX 2412's Python stubs leave out Session.LibraryUnloadOption.
+# The stubs leave out Session.LibraryUnloadOption.
 # pyright: reportAttributeAccessIssue=false
 
 from __future__ import annotations
@@ -24,8 +24,7 @@ def main() -> None:
         return
     context = started.value
 
-    # Sheet metal config that cannot be loaded stops the dialog rather than dropping the bead rules: a dialog that
-    # silently stopped enforcing SPEC restrictions would assign forbidden materials to beaded parts.
+    # Unloadable sheet metal config stops the dialog: without the bead rules it would assign forbidden materials.
     sheet_metal = SheetMetalServices.create(context)
     if not sheet_metal.ok or sheet_metal.value is None:
         messenger.show_error(sheet_metal.message or NxDialogText.DEFAULT.could_not_start(TITLE, None))

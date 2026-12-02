@@ -1,9 +1,6 @@
-"""Every block ID of BlockUI.dlx and every block read and write. When the Styler renames a block, only this file
-changes. Implements the presenter's `View`, and turns tree events into presenter calls with the value each node was
-rendered from: the presenter never sees a Node."""
+"""Every block ID of BlockUI_MatAssignment.dlx and every block read and write: the presenter's `View`. Tree events
+reach the presenter as the values the nodes were rendered from, never as Nodes."""
 
-# NX 2412's Python stubs declare instance methods without `self`, type enum members as int and give collections
-# no __iter__; these rules would only report those stub defects here. Everything else is still checked.
 # pyright: reportAttributeAccessIssue=false, reportArgumentType=false, reportReturnType=false
 # pyright: reportCallIssue=false, reportGeneralTypeIssues=false, reportOptionalMemberAccess=false
 
@@ -11,22 +8,29 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from typing import Any
 
 import NXOpen
 import NXOpen.BlockStyler
 
 from banxopen.foundation import BodyId
-from banxopen.foundation.nx import BodyResolver, NxDialogText, nx_error_detail
-from banxopen.foundation.ui import NxMessenger, TreeBinding, TreeRow, TreeUnavailableError, show_menu
+from banxopen.foundation.nx import BodyResolver, nx_error_detail
+from banxopen.foundation.ui import (
+    TreeBinding,
+    TreeRow,
+    TreeUnavailableError,
+    existing_bitmap,
+    guarded_handler,
+    show_menu,
+)
+from banxopen.ui_material_assignment.pages import PageSequencer
 from banxopen.ui_material_assignment.presenter import Block, MaterialAssignmentPresenter
 from banxopen.ui_material_assignment.rows import AssignmentRowRef, Column, FilterChoice, FilterChoices, PendingRowRef
 from banxopen.ui_material_assignment.session import MaterialPick
 
 _log = logging.getLogger(__name__)
 
-# ---- Block IDs, verbatim from BlockUI.dlx ----
+# ---- Block IDs, verbatim from BlockUI_MatAssignment.dlx ----
 SELECTED_BODIES = "Sel_SoildBodies"
 SELECT_ALL_BUTTON = "selectAllButton"
 SELECT_UNASSIGNED_BUTTON = "selectUnassignedButton"
@@ -44,6 +48,8 @@ PENDING_TREE = "PendingAssignments"
 MATERIAL_LABEL = "lbl_MaterialDisplay"
 ASSIGNMENT_LABEL = "lbl_MaterialDisplay1"
 PENDING_LABEL = "lbl_MaterialDisplay2"
+PROPERTIES_BUTTON = "btn_MatProp"
+SEARCH_BOX = "txt_MatSearch"
 
 _UPDATES = {
     LIBRARY_ENUM: Block.LIBRARY,
@@ -55,42 +61,99 @@ _UPDATES = {
     SELECT_ALL_BUTTON: Block.SELECT_ALL,
     SELECT_UNASSIGNED_BUTTON: Block.SELECT_UNASSIGNED,
     TAB_CONTROL: Block.TABS,
+    PROPERTIES_BUTTON: Block.SHOW_PROPERTIES,
+    SEARCH_BOX: Block.SEARCH,
 }
 
-# The tab pages, in BlockUI.dlx order. A page's native controls exist only while it is the current page.
+# The tab pages, in BlockUI_MatAssignment.dlx order.
 _MATERIAL_PAGE, _ASSIGNMENT_PAGE, _PENDING_PAGE = 0, 1, 2
 
 
-@dataclass(slots=True)
-class _Page[T]:
-    """One tab page's tree. Whether the tree is ready is asked of NX every time, never remembered: a tree's control
-    can be gone, or rebuilt without its columns, after the page was first set up (an off-screen page, or NX
-    recreating the controls after Apply). A redraw that cannot run now is kept and replayed when the page is next set
-    up, and the last one is kept too, so a tree whose control was rebuilt is refilled with its latest rows."""
+class _NxTreePage[T]:
+    """One tab page's tree: the `TreePort` the page sequence drives. Always asks NX, never remembers: a control can be
+    rebuilt without its columns at any point."""
 
-    label: str
-    index: int
-    tree: NXOpen.BlockStyler.Tree | None
-    binding: TreeBinding[T] | None
-    columns: Sequence[Column] = ()
-    ever_set_up: bool = False
-    waiting: Sequence[TreeRow[T]] | None = None
-    last: Sequence[TreeRow[T]] | None = None
+    def __init__(
+        self,
+        label: str,
+        tree: NXOpen.BlockStyler.Tree | None,
+        binding: TreeBinding[T] | None,
+        preselect_timeout: float | None = None,
+    ) -> None:
+        self._label = label
+        self.tree = tree
+        self.binding = binding
+        self.columns: Sequence[Column] = ()
+        self._preselect_timeout = preselect_timeout
 
-    def has_live_columns(self) -> bool:
-        if self.tree is None:
+    @property
+    def label(self) -> str:
+        return self._label
+
+    def is_built(self) -> bool:
+        if self.tree is None or not self.columns:
             return False
         try:
             return self.tree.NumberOfColumns >= len(self.columns)
-        except NXOpen.NXException as ex:
-            _log.debug("%s tree not available (%s)", self.label, nx_error_detail(ex))
+        except Exception as ex:  # noqa: BLE001  (NXException, or a TypeError from a control that is not there)
+            _log.warning("pages: %s tree not built (%s)", self._label, ex)
             return False
+
+    def insert_columns(self) -> None:
+        tree = self.tree
+        if tree is None:
+            return
+        if self._preselect_timeout is not None:
+            try:
+                tree.SetPreSelectionTimeOut(self._preselect_timeout)
+            except Exception as ex:  # noqa: BLE001  (best effort: the timeout only tunes hover)
+                _log.warning("pages: %s preselection timeout not set: %s", self._label, ex)
+        for column_id, title, width in self.columns:
+            try:
+                tree.InsertColumn(column_id, title, width)
+                tree.SetColumnResizePolicy(column_id, NXOpen.BlockStyler.Tree.ColumnResizePolicy.ConstantWidth)
+            except Exception as ex:  # noqa: BLE001  (is_built says whether the columns took)
+                _log.warning("pages: %s column %d ('%s') not inserted: %s", self._label, column_id, title, ex)
+
+    def has_lost_rows(self) -> bool:
+        return self.binding is not None and self.binding.is_stale()
+
+    def draw(self, rows: Sequence[TreeRow[T]]) -> bool:
+        if self.binding is None:
+            return True  # no tree block: nothing will ever draw, so nothing to keep
+        try:
+            self.binding.show(rows)
+        except TreeUnavailableError as ex:
+            _log.warning("pages: %s tree refused %d row(s): %s", self._label, len(rows), ex)
+            return False
+        return True
+
+
+class _NxTabs:
+    """The TabControl as the page sequence needs it."""
+
+    def __init__(self, tabs: NXOpen.BlockStyler.TabControl) -> None:
+        self._tabs = tabs
+
+    @property
+    def active_page(self) -> int | None:
+        try:
+            return int(self._tabs.ActivePage)
+        except Exception as ex:  # noqa: BLE001  (unknown page: the sequence then leaves the tabs alone)
+            _log.warning("pages: active page unreadable: %s", ex)
+            return None
+
+    def activate(self, page: int) -> None:
+        try:
+            self._tabs.ActivePage = page
+        except Exception as ex:  # noqa: BLE001  (the page is then built when the user opens it)
+            _log.warning("pages: page %d could not be activated: %s", page, ex)
 
 
 class MaterialAssignmentView:
     def __init__(self, dialog: NXOpen.BlockStyler.BlockDialog, resolver: BodyResolver, placeholder: str) -> None:
-        """Construct from initialize_cb, which is where the blocks exist. `placeholder` is what a label shows with
-        nothing selected; the .dlx's design-time text would otherwise look like data."""
+        """Construct from initialize_cb, where the blocks exist. `placeholder` is a label's text with nothing
+        selected."""
         self._top = dialog.TopBlock
         self._resolver = resolver
         self._placeholder = placeholder
@@ -106,22 +169,24 @@ class MaterialAssignmentView:
         }
         self._tabs = self._find(TAB_CONTROL)
         self._labels = {k: self._find(k) for k in (MATERIAL_LABEL, ASSIGNMENT_LABEL, PENDING_LABEL)}
+        self._properties_button = self._find(PROPERTIES_BUTTON)
+        self._search_box = self._find(SEARCH_BOX)
         material_tree, assignment_tree, pending_tree = (
             self._find(MATERIAL_TREE),
             self._find(ASSIGNMENT_TREE),
             self._find(PENDING_TREE),
         )
-        self._materials: _Page[MaterialPick] = _Page(
-            "material", _MATERIAL_PAGE, material_tree, TreeBinding(material_tree) if material_tree else None
+        self._materials: _NxTreePage[MaterialPick] = _NxTreePage(
+            "material", material_tree, TreeBinding(material_tree) if material_tree else None, preselect_timeout=250.0
         )
-        self._assignments: _Page[AssignmentRowRef] = _Page(
-            "current assignment",
-            _ASSIGNMENT_PAGE,
-            assignment_tree,
-            TreeBinding(assignment_tree) if assignment_tree else None,
+        self._assignments: _NxTreePage[AssignmentRowRef] = _NxTreePage(
+            "current assignment", assignment_tree, TreeBinding(assignment_tree) if assignment_tree else None
         )
-        self._pending: _Page[PendingRowRef] = _Page(
-            "pending", _PENDING_PAGE, pending_tree, TreeBinding(pending_tree) if pending_tree else None
+        self._pending: _NxTreePage[PendingRowRef] = _NxTreePage(
+            "pending", pending_tree, TreeBinding(pending_tree) if pending_tree else None
+        )
+        self._pages = PageSequencer(
+            _NxTabs(self._tabs) if self._tabs is not None else None, (self._materials, self._assignments, self._pending)
         )
 
     @staticmethod
@@ -131,13 +196,19 @@ class MaterialAssignmentView:
     # ---- Tree handlers ----
 
     def connect(self, presenter: MaterialAssignmentPresenter) -> None:
-        """Registers the tree handlers. Tree events do not route through update_cb."""
+        """Registers the tree handlers (tree events do not reach update_cb)."""
         p = presenter
+        if self._search_box is not None:
+            # NX 2412+: called on every keystroke with the text typed so far; returns nothing. (SetKeystrokeCallback,
+            # which returned int, is deprecated.)
+            self._search_box.SetKeystrokeCallbackHandler(
+                guarded_handler("material search", lambda _block, typed: p.on_search(str(typed or "")))
+            )
         materials, assignments, pending = self._materials.binding, self._assignments.binding, self._pending.binding
         if materials is not None:
             tree = self._materials.tree
             tree.SetOnSelectHandler(
-                _guarded(
+                guarded_handler(
                     "material tree select",
                     lambda _t, node, _c, selected: (
                         None
@@ -147,7 +218,7 @@ class MaterialAssignmentView:
                 )
             )
             tree.SetOnPreSelectHandler(
-                _guarded(
+                guarded_handler(
                     "material tree hover",
                     lambda _t, node, _c, _s: (
                         None if materials.is_rebuilding else p.on_material_hovered(materials.resolve(node))
@@ -155,21 +226,16 @@ class MaterialAssignmentView:
                 )
             )
             tree.SetToolTipTextHandler(
-                _guarded("material tree tooltip", lambda _t, node, _c: _tooltip(p, materials.resolve(node)), "")
+                guarded_handler("material tree tooltip", lambda _t, node, _c: _tooltip(p, materials.resolve(node)), "")
             )
-            tree.SetOnDefaultActionHandler(
-                _guarded(
-                    "material tree double-click",
-                    lambda _t, node, _c: _if_value(materials.resolve(node), p.on_material_default_action),
-                )
-            )
+            # No double-click handler: a dialog opened from a tree callback hangs NX (README: NX Open notes).
             tree.SetOnMenuHandler(
-                _guarded(
+                guarded_handler(
                     "material tree menu", lambda t, node, _c: show_menu(t, p.material_menu(materials.resolve(node)))
                 )
             )
             tree.SetOnMenuSelectionHandler(
-                _guarded(
+                guarded_handler(
                     "material tree command",
                     lambda _t, node, item: p.on_material_command(item, materials.resolve_selected_or(node)),
                 )
@@ -183,23 +249,30 @@ class MaterialAssignmentView:
                 p.on_assignment_selected(assignments.resolve(node) if selected else None)
                 self._highlight(b.id for r in assignments.resolve_selected() for b in r.bodies)
 
-            tree.SetOnSelectHandler(_guarded("current assignment tree select", on_assignment_select))
+            tree.SetOnSelectHandler(guarded_handler("current assignment tree select", on_assignment_select))
             tree.SetOnDefaultActionHandler(
-                _guarded(
+                guarded_handler(
                     "current assignment double-click",
                     lambda _t, node, _c: _if_value(assignments.resolve(node), p.on_assignment_default_action),
                 )
             )
             tree.SetOnMenuHandler(
-                _guarded(
+                guarded_handler(
                     "current assignment menu",
                     lambda t, node, _c: show_menu(t, p.assignment_menu(assignments.resolve(node))),
                 )
             )
             tree.SetOnMenuSelectionHandler(
-                _guarded(
+                guarded_handler(
                     "current assignment command",
                     lambda _t, node, item: p.on_assignment_command(item, assignments.resolve_selected_or(node)),
+                )
+            )
+            # The preferred-material box.
+            tree.SetOnStateChangeHandler(
+                guarded_handler(
+                    "current assignment preferred box",
+                    lambda _t, node, _state: p.on_assignment_state_changed(assignments.resolve(node)),
                 )
             )
         if pending is not None:
@@ -211,14 +284,22 @@ class MaterialAssignmentView:
                 p.on_pending_selected(pending.resolve(node) if selected else None)
                 self._highlight(b.id for r in pending.resolve_selected() for b in r.bodies)
 
-            tree.SetOnSelectHandler(_guarded("pending tree select", on_pending_select))
+            tree.SetOnSelectHandler(guarded_handler("pending tree select", on_pending_select))
             tree.SetOnMenuHandler(
-                _guarded("pending tree menu", lambda t, node, _c: show_menu(t, p.pending_menu(pending.resolve(node))))
+                guarded_handler(
+                    "pending tree menu", lambda t, node, _c: show_menu(t, p.pending_menu(pending.resolve(node)))
+                )
             )
             tree.SetOnMenuSelectionHandler(
-                _guarded(
+                guarded_handler(
                     "pending tree command",
                     lambda _t, node, item: p.on_pending_command(item, pending.resolve_selected_or(node)),
+                )
+            )
+            tree.SetOnStateChangeHandler(
+                guarded_handler(
+                    "pending preferred box",
+                    lambda _t, node, _state: p.on_pending_state_changed(pending.resolve(node)),
                 )
             )
 
@@ -227,72 +308,31 @@ class MaterialAssignmentView:
     def set_up_columns(
         self, material: Sequence[Column], assignment: Sequence[Column], pending: Sequence[Column]
     ) -> None:
+        """Records them; the page sequence inserts them once each control is built."""
         self._materials.columns, self._assignments.columns, self._pending.columns = material, assignment, pending
-        page = self._active_page()
-        for state in (self._materials, self._assignments, self._pending):
-            if state.index == page:
-                self._ensure_columns(state)
 
-    def _ensure_columns(self, state: _Page[Any]) -> None:
-        if not state.has_live_columns():
-            if state.ever_set_up:
-                _log.debug("%s tree lost its columns (control recreated); rebuilding", state.label)
-                state.waiting = state.waiting if state.waiting is not None else state.last
-            if state.tree is not None and state is self._materials:
-                state.tree.SetPreSelectionTimeOut(250.0)
-            self._insert_columns(state)
-            state.ever_set_up = True
-        # The page is current (only the active page gets here): flush what was kept while it was off-screen.
-        if state.waiting is not None:
-            rows, state.waiting = state.waiting, None
-            self._try_show(state, rows)
+    def build_pages(self) -> None:
+        """From dialogShown_cb (README: NX Open notes)."""
+        self._pages.build_all()
 
-    @staticmethod
-    def _insert_columns(state: _Page[Any]) -> None:
-        tree = state.tree
-        if tree is None:
-            return
-        for column_id, title, width in state.columns:
-            # Per column, so a control that kept some of its columns still gets the rest.
-            try:
-                tree.InsertColumn(column_id, title, width)
-                tree.SetColumnResizePolicy(column_id, NXOpen.BlockStyler.Tree.ColumnResizePolicy.ConstantWidth)
-            except NXOpen.NXException as ex:
-                _log.debug("Column %d ('%s') of the %s tree: %s", column_id, title, state.label, nx_error_detail(ex))
+    def reconcile(self) -> None:
+        """At the end of every callback (README: NX Open notes)."""
+        self._pages.reconcile()
 
-    def _show_or_defer[T](self, state: _Page[T], rows: Sequence[TreeRow[T]]) -> None:
-        """A tree's control exists only while its tab page is current, and redrawing one that is not there throws."""
-        state.last = rows
-        if state.binding is None:
-            return
-        if self._active_page() == state.index and state.has_live_columns():
-            self._try_show(state, rows)
-        else:
-            state.waiting = rows
-
-    @staticmethod
-    def _try_show[T](state: _Page[T], rows: Sequence[TreeRow[T]]) -> None:
-        if state.binding is None:
-            return
-        try:
-            state.binding.show(rows)
-        except TreeUnavailableError as ex:
-            _log.debug("%s tree refused the rebuild, deferred: %s", state.label, ex)
-            state.waiting = rows
-
-    def _active_page(self) -> int | None:
-        return self._tabs.ActivePage if self._tabs is not None else None
+    @property
+    def is_building_pages(self) -> bool:
+        return self._pages.is_building
 
     # ---- Trees ----
 
     def show_material_tree(self, rows: Sequence[TreeRow[MaterialPick]]) -> None:
-        self._show_or_defer(self._materials, rows)
+        self._pages.show(_MATERIAL_PAGE, rows)
 
     def show_assignment_tree(self, rows: Sequence[TreeRow[AssignmentRowRef]]) -> None:
-        self._show_or_defer(self._assignments, rows)
+        self._pages.show(_ASSIGNMENT_PAGE, rows)
 
     def show_pending_tree(self, rows: Sequence[TreeRow[PendingRowRef]]) -> None:
-        self._show_or_defer(self._pending, rows)
+        self._pages.show(_PENDING_PAGE, rows)
 
     # ---- Library and filter dropdowns ----
 
@@ -320,6 +360,9 @@ class MaterialAssignmentView:
             return _selected_index(self._filters[block_id], self._filter_counts.get(block_id, 0))
 
         return index(STANDARD_ENUM), index(SM_MATERIAL_ENUM), index(SM_THICKNESS_ENUM), index(SM_BEND_RADIUS_ENUM)
+
+    def search_text(self) -> str:
+        return str(self._search_box.Value or "") if self._search_box is not None else ""
 
     @staticmethod
     def _choices(choices: FilterChoices) -> tuple[tuple[str, FilterChoice[Any]], ...]:
@@ -350,18 +393,21 @@ class MaterialAssignmentView:
             properties.SetString("Label", text if text and text.strip() else self._placeholder)
         finally:
             properties.Dispose()
-        # A full path to the BMP. A thumbnail NX refuses must not cost the user the label text.
+        # Only an existing file (README: NX Open notes); one NX cannot read still raises, after the text is set.
         try:
-            label.Bitmap = image if image and image.strip() else ""
+            label.Bitmap = existing_bitmap(image)
         except NXOpen.NXException as ex:
             _log.warning("Label '%s' bitmap '%s' could not be set: %s", block_id, image, nx_error_detail(ex))
+
+    def set_properties_enabled(self, enabled: bool) -> None:
+        if self._properties_button is not None:
+            self._properties_button.Enable = enabled
 
     # ---- Body selection and highlight ----
 
     def selected_body_ids(self) -> list[BodyId]:
         if self._selected_bodies is None:
             return []
-        # Scoped to bodies in the .dlx, but filtered rather than trusted: a non-body must drop out, not throw.
         return [
             BodyResolver.body_id(o) for o in self._selected_bodies.GetSelectedObjects() if isinstance(o, NXOpen.Body)
         ]
@@ -369,17 +415,19 @@ class MaterialAssignmentView:
     def set_selected_bodies(self, body_ids: Sequence[BodyId]) -> None:
         if self._selected_bodies is None:
             return
-        # The resolver is only valid for the scan that filled it, and this can run at any point of the dialog's life.
-        self._resolver.refresh()
-        bodies = [b for b in (self._resolver.resolve(i) for i in body_ids) if b is not None]
+        bodies = [self._resolver.resolve(i) for i in body_ids]
+        if None in bodies:  # the resolver holds the last scan; rescan only when it misses
+            self._resolver.refresh()
+            bodies = [self._resolver.resolve(i) for i in body_ids]
+        bodies = [b for b in bodies if b is not None]
         self._selected_bodies.SetSelectedObjects(bodies)
 
     def clear_highlight(self) -> None:
-        """On a tab switch and on close, so a highlight never outlives the tree selection it was shown for."""
+        """On a tab switch and on close, so a highlight never outlives its tree selection."""
         self._highlight(())
 
     def _highlight(self, body_ids: Any) -> None:
-        """Highlights exactly `body_ids`: transient feedback for browsing a tree, not the assignment target."""
+        """Highlights exactly `body_ids` (browsing feedback, not the assignment target)."""
         ids = set(body_ids)
         for stale in [i for i in self._highlighted if i not in ids]:
             self._highlighted.pop(stale).Unhighlight()
@@ -392,8 +440,7 @@ class MaterialAssignmentView:
     # ---- Lookup ----
 
     def _find(self, block_id: str) -> Any:
-        """None, with a warning, when a block is missing: that disables the feature that needs it rather than stopping
-        a dialog that otherwise works."""
+        """None, with a warning, when a block is missing: only the features that use it are disabled."""
         try:
             block = self._top.FindBlock(block_id)
         except Exception as ex:  # noqa: BLE001  (any failure means the block is unavailable)
@@ -434,18 +481,3 @@ def _tooltip(presenter: MaterialAssignmentPresenter, pick: MaterialPick | None) 
 def _if_value[T](value: T | None, action: Callable[[T], None]) -> None:
     if value is not None:
         action(value)
-
-
-def _guarded(what: str, handler: Callable[..., Any], fallback: Any = None) -> Callable[..., Any]:
-    """A tree handler whose errors are logged and shown rather than thrown: an exception escaping an NX callback leaves
-    a dialog that quietly stopped responding."""
-
-    def run(*args: Any) -> Any:
-        try:
-            return handler(*args)
-        except Exception as ex:  # noqa: BLE001  (boundary: the last line of defence for an NX callback)
-            _log.exception("An error occurred handling '%s'", what)
-            NxMessenger().show_error(NxDialogText.DEFAULT.handler_failed(what, str(ex)))
-            return fallback
-
-    return run

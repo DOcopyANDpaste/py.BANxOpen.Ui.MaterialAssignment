@@ -273,14 +273,16 @@ def test_the_latest_action_replaces_an_earlier_claim():
     assert isinstance(second, PendingAssignment) and second.material == STEEL
 
 
-def test_a_plain_material_on_a_sheet_metal_body_needs_a_row():
-    w = sheet_metal_world(body("sm", BodyKind.SHEET_METAL))
-    s = opened(w)
+def test_a_sheet_metal_library_never_assigns_a_bare_grade():
+    """Not to sheet metal, and not to a solid either: only the rows under a grade are assignable there."""
+    for kind in (BodyKind.SHEET_METAL, BodyKind.SOLID):
+        w = sheet_metal_world(body("b", kind))
+        s = opened(w)
 
-    assert not s.stage(MaterialPick(AL2024), ids("sm"))
+        assert not s.stage(MaterialPick(AL2024), ids("b"))
 
-    assert w.dialogs.errors == [s.text.sheet_metal_needs_row("2024-O")]
-    assert s.pending == []
+        assert w.dialogs.errors == [s.text.pick_sheet_metal_option("2024-O")]
+        assert s.pending == []
 
 
 def test_a_second_sheet_metal_material_in_the_part_is_a_conflict():
@@ -401,7 +403,7 @@ def test_apply_with_nothing_pending_says_so():
 
 
 def test_apply_applies_the_removal_then_each_assignment():
-    w = plain_world(body("b1"), body("b2"), assignments=[assigned("b2", "Steel")])
+    w = plain_world(body("b1"), body("b2"), assignments=[assigned("b2", "Steel")], preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1"))
     s.stage_removal(ids("b2"))
@@ -416,7 +418,7 @@ def test_apply_applies_the_removal_then_each_assignment():
 
 
 def test_a_body_nx_refuses_stays_pending_with_the_reason():
-    w = plain_world(body("b1"), body("b2"), fail_on={"b2": "NX 123: no"})
+    w = plain_world(body("b1"), body("b2"), fail_on={"b2": "NX 123: no"}, preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1", "b2"))
 
@@ -445,7 +447,7 @@ def test_ok_with_nothing_pending_closes():
 
 
 def test_a_body_gone_from_the_part_is_reported_and_dropped():
-    w = plain_world(body("b1"), body("b2"))
+    w = plain_world(body("b1"), body("b2"), preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1", "b2"))
     w.part.bodies.pop()
@@ -459,7 +461,7 @@ def test_a_body_gone_from_the_part_is_reported_and_dropped():
 
 
 def test_apply_asks_for_a_confirmation_that_arose_after_staging():
-    w = plain_world(body("b1"), answers=[True])
+    w = plain_world(body("b1"), answers=[True], preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1"))
     w.part.assignments[BodyId("b1")] = assigned("b1", "Aluminium")  # changed under the dialog
@@ -471,7 +473,7 @@ def test_apply_asks_for_a_confirmation_that_arose_after_staging():
 
 
 def test_a_confirmation_given_when_staging_is_not_asked_again():
-    w = plain_world(body("b1"), assignments=[assigned("b1", "Aluminium")], answers=[True])
+    w = plain_world(body("b1"), assignments=[assigned("b1", "Aluminium")], answers=[True], preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1"))
 
@@ -482,7 +484,7 @@ def test_a_confirmation_given_when_staging_is_not_asked_again():
 
 
 def test_a_confirmation_declined_at_apply_keeps_the_body_pending():
-    w = plain_world(body("b1"), answers=[False])
+    w = plain_world(body("b1"), answers=[False], preferred="Steel")
     s = opened(w)
     s.stage(MaterialPick(STEEL), ids("b1"))
     w.part.assignments[BodyId("b1")] = assigned("b1", "Aluminium")
@@ -656,3 +658,21 @@ def test_adding_rows_to_the_selection_keeps_what_was_selected():
     assert s.with_solids_added([body("b2"), body("s", BodyKind.SHEET)], ids("b1")) == tuple(ids("b1", "b2"))
     assert s.with_solids_added([body("s", BodyKind.SHEET)], ids("b1")) is None
     assert w.dialogs.errors == [s.text.no_solid_body_in_rows]
+
+
+# ---- Part reads ----
+
+
+def test_each_gesture_scans_the_part_once_and_apply_once_more_per_entry():
+    w = plain_world(body("b1"), body("b2"), preferred="Steel")
+    session = opened(w)
+    assert w.part.scans == 1
+
+    before = w.part.scans
+    session.stage(MaterialPick(STEEL), ids("b1"))
+    session.stage(MaterialPick(ALU), ids("b2"))
+    assert w.part.scans - before == 2
+
+    before = w.part.scans
+    assert session.apply([])
+    assert w.part.scans - before == 1 + 2  # the gesture, then one re-read after each entry's write

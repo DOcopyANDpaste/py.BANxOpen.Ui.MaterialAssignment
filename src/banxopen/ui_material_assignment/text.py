@@ -31,13 +31,15 @@ class UiText:
 
     menu_add_to_pending = "Add to pending"
     menu_apply_sheet_metal_preference = "Apply sheet metal preference"
-    menu_properties = "Properties..."
     menu_refresh = "Refresh"
     menu_select_bodies = "Select these bodies"
     menu_add_to_body_selection = "Add all to body selection"
     menu_remove_material = "Remove material"
     menu_remove_from_pending = "Remove from pending"
     menu_clear_all_pending = "Clear all pending"
+    menu_set_preferred = "Set as preferred"
+    menu_remove_preferred = "Remove as preferred"
+    """In place of "Set as preferred" on the material that already is the preferred one."""
 
     # ---- Tree columns ----
 
@@ -95,6 +97,48 @@ class UiText:
     def group_pending_count(self, count: int) -> str:
         return f"{count} pending"
 
+    flag_becomes_preferred = "→ preferred"
+    """A material row's Pending column: Apply makes this material the part's preferred material."""
+    flag_no_longer_preferred = "→ no longer preferred"
+    """A material row's Pending column: the part's preferred material now, replaced on Apply."""
+
+    def join_flags(self, flags: list[str]) -> str:
+        return "; ".join(flags)
+
+    # ---- Preferred material ----
+
+    preferred_on_no_body = "0 (on no body)"
+    """The current-assignment tree's Bodies column on the part's preferred material when no body carries it."""
+    kind_preferred = "Preferred"
+    """The pending tree's Kind column on the preferred-material entry."""
+
+    def preferred_entry(self, material: str) -> str:
+        """The pending tree's entry for a preferred-material change no pending assignment carries."""
+        return f"Preferred material: {material}"
+
+    def status_preferred(self, attribute: str, current: str | None) -> str:
+        return f"Writes '{attribute}' (now {current if current else 'empty'})"
+
+    def preferred_required(self, sheet_metal_part: bool) -> str:
+        if sheet_metal_part:
+            return (
+                "The sheet metal body would be left with no material, so the part would have no preferred material."
+                f"{_PARA}Assign a material to the sheet metal body before saving."
+            )
+        return (
+            f"Define a preferred material before saving.{_PARA}"
+            f'Right-click a material in any of the three lists and choose "{self.menu_set_preferred}".'
+        )
+
+    def preferred_not_on_any_body(self, material: str) -> str:
+        return (
+            f"{material} is not assigned to any body, and no pending change assigns it.{_PARA}"
+            "The preferred material change has been added to the pending list."
+        )
+
+    def preferred_not_on_any_body_after_apply(self, material: str) -> str:
+        return f"Preferred material {material} is not assigned to any body in the part."
+
     # ---- Why a body was left out of pending (the per-body apply reasons are MaterialsText's) ----
 
     skipped_not_confirmed = "skipped: not confirmed"
@@ -127,6 +171,7 @@ class UiText:
     no_solid_body_in_rows = "None of the selected rows have a solid body."
     select_bodies_to_remove = "Select at least one body to remove its material."
     property_window_unavailable = "The material property window is not available."
+    select_material_first = "Select a material in the material tree to see its properties."
     property_window_dlx_missing = "Check that MaterialDisplay_UIBlock.dlx is on the dialog search path."
 
     def sheet_metal_needs_row(self, material: str) -> str:
@@ -135,6 +180,12 @@ class UiText:
             f"Expand '{material}' in the material tree and pick one of its rows (Standard, thickness, bend radius) — "
             "that is what the part's Sheet Metal Preferences are set to. Use the Sheet Metal Preferences filters to "
             "narrow the rows."
+        )
+
+    def pick_sheet_metal_option(self, material: str) -> str:
+        return (
+            f"'{material}' is a grade: a sheet metal library assigns one of its options.{_PARA}"
+            f"Expand '{material}' in the material tree and pick a row under it (Standard, thickness, bend radius)."
         )
 
     def no_solid_selected_for_row(self, row: str) -> str:

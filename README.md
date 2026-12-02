@@ -1,7 +1,7 @@
 # BANxOpen.Ui.MaterialAssignment (Python)
 
-The NX Block UI dialog that assigns physical materials to bodies. It is the Python port of the C#
-`BANxOpen.Ui.MaterialAssignment` for NX 2606 (Designcenter), whose embedded Python is CPython 3.12. Every rule, check and message comes from the libraries:
+The NX Block UI dialog that assigns physical materials to bodies, for NX 2606 (Designcenter), whose embedded Python is
+CPython 3.12. Every rule, check and message comes from the libraries:
 [Materials](https://github.com/DOcopyANDpaste/py.BANxOpen.Materials) (`MaterialAssignmentService`) and
 [SheetMetal](https://github.com/DOcopyANDpaste/py.BANxOpen.SheetMetal) (`SheetMetalAssignmentSupport`, `SheetMetalServices`).
 
@@ -13,13 +13,14 @@ The NX Block UI dialog that assigns physical materials to bodies. It is the Pyth
 | `rows.py` | What the trees, filter dropdowns and context menus show, as `TreeRow` and `MenuItem` values | no |
 | `presenter.py` | Reads the view, calls one session gesture, redraws what it changed | no |
 | `text.py` | The dialog's own wording (`UiText`) | no |
-| `view.py` | Every block ID and block read and write; tree handlers; deferred redraws of off-screen tab pages | yes |
-| `property_window.py` | The material property popup (`MaterialDisplay_UIBlock.dlx`) | yes |
+| `pages.py` | The order the tab pages' trees are built in: page, then columns, then rows (see Trees) | no |
+| `view.py` | Every block ID and block read and write; tree handlers; the NX side of the page sequence | yes |
+| `property_window.py` | The material property popup (`MaterialDisplay_UIBlock.dlx`), opened by the **Material Properties...** button (see [NX Open notes](#nx-open-notes)) | yes |
 | `dialog.py` | Subclass of the generated dialog: each callback is one delegation | yes |
 | `entry.py`, `application/MaterialAssignment.py` | Wiring, and the three-line file NX runs | yes |
 | `*_generated.py` | The Styler's output. Never edited | yes |
 
-The four NX-free modules are tested without NX (`tests/`), and import-linter keeps NXOpen out of them.
+The NX-free modules are tested without NX (`tests/`), and import-linter keeps NXOpen out of them.
 
 ## Assignment logic
 
@@ -68,7 +69,7 @@ Add to pending (picked material [+ sheet metal row])
     ├─ Pending tab, Status column:  "Pending"  |  "Pending: <warning>"  |  "Pending — confirmed: <reason>"
     └─ Current Assignment tab: materials unchanged; Pending column flags the change
          body row  → "→ <new material [row]>"   (+ " (confirmed)" when a confirmation was given)
-         group row → "<n> pending"
+         group row → "<n> pending"   (+ "; → preferred" / "; → no longer preferred" for a pending preferred change)
 ```
 
 ### B. "Remove material" (Current Assignment tab, right-click)
@@ -87,7 +88,9 @@ Remove material (the clicked rows' bodies)
 
 ```
 Apply / OK
-├─ Pending not empty → apply the pending list:
+├─ Something to apply (pending entries, or a preferred material change)
+│   ├─ No preferred material would be defined ──► error "Define a preferred material before saving";
+│   │                                              nothing is applied (see F)
 │   ├─ Re-read the part
 │   ├─ The removal first (each body is in only one entry, so the order is only for predictability):
 │   │   ├─ Bodies no longer in the part ──────────► reported and dropped
@@ -106,6 +109,9 @@ Apply / OK
 │   │   │   │                                       the rest stay ("Not applied — <NX message>")
 │   │   │   └─ Failed ─────────────────────────────► all stay pending ("Not applied — <NX message>")
 │   │   └─ Re-read the part (the next entry is planned against what this one did)
+│   ├─ Then the preferred material, when it changes, to the part attribute Materials / NX_MaterialPreferred
+│   │   ├─ Ok ─────────────────────────────────────► leaves Pending
+│   │   └─ Failed ─────────────────────────────────► stays pending, with NX's message
 │   ├─ One message: error if anything is still pending, info if everything applied but there were notes
 │   └─ Both trees refresh: Current shows the new materials, Pending shows only what is left
 │       ├─ Apply: the dialog stays open
@@ -119,9 +125,11 @@ Apply / OK
 ### D. Other actions
 
 ```
-Remove from pending / Clear all pending ► removed from the list only; the part is not touched
-Cancel / close ► anything still pending is discarded, after "N pending change(s) … will be discarded. Close
-                 anyway?" when there is any. Applied changes are final and are never reverted.
+Remove from pending / Clear all pending ► removed from the list only; the part is not touched. Clear all also
+                 drops the preferred material change
+Cancel / close ► anything still pending (the preferred material change included) is discarded, after "N pending
+                 change(s) … will be discarded. Close anyway?" when there is any. Applied changes are final and are
+                 never reverted.
 Refresh        ► re-reads the part and drops pending bodies that no longer exist (Apply re-plans the rest)
 ```
 
@@ -145,10 +153,118 @@ On open
    Removing the staged entry from Pending is final for this session of the dialog: it is not staged again.
 ```
 
-## Trees
+### F. Preferred material
 
-Every tree (Material, Current Assignment, Pending) opens with its top-level rows expanded (level 1), and it is
-expanded again after each rebuild.
+Each part has one preferred material, stored by name in the part attribute **Materials / NX_MaterialPreferred**
+(String). Other tools read that attribute. It is written after Apply's pending list, and only when it changes. If the
+part has no such attribute yet, it is created in the Materials category.
+
+- **Current Assignment** shows the part's value: its material row has the checked box and is listed first. The tab
+  boxes do not change until Apply; a pending change is flagged in the Pending column instead: "→ preferred" on the
+  material that becomes preferred, "→ no longer preferred" on the one it replaces (after "<n> pending" when bodies
+  are pending too). The preferred material is a part-level value, so it is listed even when no body carries it: a
+  row with no bodies, "0 (on no body)" in the Bodies column, drawn in the warning colour.
+- **Every change is pending.** *Set as preferred* (right-click in any of the three trees), or a click on a box:
+  - a pending assignment of that material already in the list → that entry's box is checked;
+  - otherwise → its own entry, "Preferred material: X", which you remove with *Remove from pending*.
+  The preferred entry is listed first. Only one change is pending at a time: a new one replaces it. Choosing the
+  part's own value drops the change.
+- On the material that already is the preferred one, the menu says *Remove as preferred*. For a pending change it drops
+  the change, as does a click on its checked box. For the part's own value it is disabled: a part needs a preferred
+  material, so you replace it by setting another one.
+- **Any material may be preferred**, on a body or not, but on no body is not recommended and always warned about:
+  an info message when it is set as preferred, a line in the Apply report, and the warning-coloured row above.
+  `AssignmentSettings.warn_preferred_not_in_part` (on by default) switches the two messages off; it is allowed either
+  way.
+- **Save gate:** Apply/OK refuse while there is something to apply and no preferred material would be defined.
+- **Sheet metal part** (one material per part): the preferred material is the sheet metal body's material. It is the
+  body's pending assignment if it has one, and otherwise the body's own material when the attribute differs from it.
+  *Set as preferred* is disabled. A pending removal from the sheet metal body leaves no preferred material, so Apply
+  refuses.
+
+```
+Set as preferred <material>
+├─ Sheet metal part ──────────────────────► disabled (follows the sheet metal body)
+├─ Same as the part's value ──────────────► drops any pending preferred change
+├─ Already the pending preferred material ► "Remove as preferred": drops the change
+└─ Otherwise ─────────────────────────────► pending preferred = <material>
+    ├─ A pending assignment of it? ───────► its entry's box is checked
+    ├─ None ──────────────────────────────► "Preferred material: <material>" entry
+    └─ On no body ────────────────────────► info note (still staged)
+```
+
+## NX Open notes
+
+What NX does that this dialog relies on. Each point is why some code looks the way it does; the code points here
+rather than explaining it again.
+
+### Opening a second Block UI dialog
+
+The material property popup is a second Block UI dialog. Two NX facts decide how it is opened:
+
+- **NX Open has no modeless Block UI dialog.** `BlockDialog.Launch()` and `Show()` both return only when the dialog
+  closes, and a dialog cannot run on another thread. The popup is therefore modal: it cannot stay open beside the main
+  dialog. A side-by-side view would mean embedding the property blocks in the main dialog.
+- **Open it only from a button's `update_cb`.** The main dialog has a **Material Properties...** button (`btn_MatProp`).
+  Its `update_cb` reaches `presenter.on_update(Block.SHOW_PROPERTIES)`, which launches the popup for the picked
+  material. A dialog launched from inside a *tree* callback (double-click or context menu) never hands control back to
+  the main dialog after it closes, and NX has to be killed. For this reason the material tree has no double-click
+  handler, and its context menu has no Properties item.
+
+The popup (`property_window.py`) is created for each material and disposed when it closes. The Styler generates no
+cancel callback, so one is added with `AddCancelHandler` (as in the main dialog). Its `dialogShown_cb` fills the tree
+only once, because it can fire again, and inserting a column twice throws.
+
+### Tab-page trees are built lazily
+
+Every tree (Material, Current Assignment, Pending) opens with its top-level rows expanded (level 1), and is expanded
+again after each rebuild.
+
+NX builds a tab page's tree control only once the page has been made active. A tab switch reaches `update_cb`
+*before* NX builds the page, and with a TabControl, `dialogShown_cb` does not fire again afterwards. Columns and nodes
+added to a control that is not built do not take. So the trees are built in one fixed order (`pages.py`):
+
+1. **Page.** On every `dialogShown_cb`, each page whose tree is not built is made active in turn, then the user's page
+   comes back. Changing the page fires callbacks, and those do no tree work while this runs (`is_building_pages`).
+2. **Columns**, then confirmed with `NumberOfColumns`. A page whose columns did not take is not drawn.
+3. **Rows**, the latest ones, parent before child (`TreeBinding.show`).
+4. After that, a redraw goes straight to any built page, open or not.
+5. At the end of every redraw, `reconcile` gives the columns back to a control NX rebuilt (after Apply, for example) and
+   draws any rows still waiting, from the latest ones.
+
+Failures are logged as warnings starting with `pages:` in the syslog (Help > Log File). With `BANXOPEN_DEBUG=1`,
+every step is also logged to the Listing Window, so an empty tab shows which step did not happen.
+
+### Tree API details (`TreeBinding`, Foundation)
+
+- A root row is inserted with `NXOpen.BlockStyler.Node.Null` as parent and as "insert after", not `None`: `None`
+  raises `TypeError` (as Siemens' TreeListDemo sample shows; the stubs leave `Node.Null` out).
+- `CreateNode` on a control that is not built returns `None` rather than raising.
+- Nodes are mapped back to values by `Tag`: NX can hand a callback a new wrapper for an existing node.
+- Select handlers fire while nodes are deleted during a rebuild, so they check `is_rebuilding`.
+- `SetState` does not fire the state-change handler; a click on the state icon does. The preferred-material boxes are
+  state icons, because the tree has no checkbox control.
+- A context menu is disposed only after `SetMenu`, which takes its copy.
+- Cancelling a sketch drawn on the fly in the same dialog can empty a tree behind its binding (`is_stale`), so it is
+  shown again.
+
+### Exceptions at callback boundaries
+
+An exception that escapes an NX callback leaves a dialog that has silently stopped responding. Dialog callbacks are
+wrapped with `ui_callback`, and tree handlers with `guarded_handler` (both in Foundation). Each logs the error, writes
+its traceback to the Listing Window, and tells the user.
+
+### Labels and bitmaps
+
+A label's `Bitmap` is set only to an existing full BMP path (`existing_bitmap`): NX reports a missing file in a
+message box of its own, not as an exception.
+
+### Stub gaps
+
+The `# pyright:` lines at the top of NX-facing modules turn off rules that only report defects in the NX stubs:
+instance methods declared without `self`, enum members typed as `int`, and collections without `__iter__`. The
+dev machine's stubs are NX 2412's. The generated dialog base classes are untyped, so pyright infers their attributes
+as `None`.
 
 ## Changing messages
 
@@ -170,12 +286,13 @@ Keep the `{...}` values. A describer's members can be overridden in a subclass p
    path (`UGII_USER_DIR\application`, or `custom_dirs.dat`), as the library's runtime-and-deployment notes describe.
 2. Alt+F8, `application\MaterialAssignment.py`. With `BANXOPEN_DEV=1` the packages are reloaded on every run.
 
-The two `*_generated.py` files were transcribed from the C# Styler output, not generated. Regenerate each from its
-`.dlx` with the Styler's Python language, rename it, and overwrite it; nothing else should need to change.
+The two `*_generated.py` files were written by hand, not generated. Regenerate each from its `.dlx` with the
+Styler's Python language, rename it, and overwrite it; nothing else should need to change.
 
 ### Smoke checklist
 
-1. The dialog opens from Alt+F8. The three tabs show their columns, and SheetMetal Grade in the Sheet Metal application.
+1. The dialog opens from Alt+F8. All three tabs show their columns and rows the first time each is opened, without
+   an error, and SheetMetal Grade in the Sheet Metal application. Apply, then switch tabs: still filled.
 2. Select bodies, right-click a material > Add to pending. The Pending tab and the Current tab's Pending column show it;
    the part is unchanged.
 3. Apply. The materials change, and **one** Ctrl+Z takes the whole Apply back.
@@ -184,7 +301,14 @@ The two `*_generated.py` files were transcribed from the C# Styler output, not g
    sheet metal material is a conflict.
 6. A part with one out-of-sync sheet metal body shows the open message and stages the sync.
 7. Properties opens the popup, and closing it returns to the dialog.
-8. Cancel with something pending asks first. After closing, the syslog (Help > Log File) has no errors.
+8. Cancel with something pending asks first. After closing, the syslog (Help > Log File) has no errors and no `pages:`
+   warnings.
+9. Preferred material, on a part with no NX_MaterialPreferred attribute:
+   - stage an assignment and Apply → refused until a material is set as preferred;
+   - Set as preferred on a material no body has → its own pending entry; Apply writes it (File > Properties >
+     Attributes, Materials category). Ctrl+Z takes back the attribute change on its own ("Set Preferred Material");
+   - reopen → the Current tab lists that material first with its box checked;
+   - on a sheet metal part, the attribute follows the sheet metal body's material.
 
 ## Development
 

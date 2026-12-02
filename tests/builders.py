@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +30,7 @@ from banxopen.sheetmetal import (
     SheetMetalPartPreference,
     SheetMetalStandardSelection,
 )
-from banxopen.ui_material_assignment.session import AssignmentServices, AssignmentSession
+from banxopen.ui_material_assignment.session import AssignmentServices, AssignmentSession, AssignmentSettings
 
 PLAIN = "Metals"
 SHEET_METAL = "SheetMetal"
@@ -53,7 +53,7 @@ def library(library_id: str, *materials: Material) -> MaterialLibrary:
 
 
 def body(name: str, kind: BodyKind = BodyKind.SOLID) -> BodyInfo:
-    return BodyInfo(BodyId(name), name, kind, 1.0, {})
+    return BodyInfo(BodyId(name), name, kind, {})
 
 
 def row(
@@ -76,17 +76,35 @@ class FakePart:
     fail_on: Mapping[BodyId, str] = field(default_factory=dict)
     applied: list[ExecutablePlan] = field(default_factory=list)
     cleared: list[list[BodyId]] = field(default_factory=list)
+    preferred: str | None = None
+    """The part's preferred-material attribute."""
+    preferred_writes: list[str] = field(default_factory=list)
+    fail_preferred_write: str | None = None
+    scans: int = 0
+    """Reads that would scan NX: the first after `rescan()` or a write, as the real snapshot behaves."""
+    _fresh: bool = False
+
+    def rescan(self) -> None:
+        self._fresh = False
+
+    def _scan(self) -> None:
+        if not self._fresh:
+            self.scans += 1
+            self._fresh = True
 
     def get_bodies(self) -> Sequence[BodyInfo]:
+        self._scan()
         return list(self.bodies)
 
     def get_current_assignments(self) -> Mapping[BodyId, BodyMaterialAssignment]:
+        self._scan()
         return {b.id: self.assignments.get(b.id, BodyMaterialAssignment(b.id, None, None)) for b in self.bodies}
 
     def set_resolution_libraries(self, libraries: Sequence[MaterialLibrary]) -> None:
         self.names.update({m.id: m.name for lib in libraries for m in lib.materials})
 
     def apply_plan(self, plan: ExecutablePlan) -> OperationResult[PartChangeOutcome]:
+        self._fresh = False
         self.applied.append(plan)
         for a in plan.assignments:
             if a.body_id not in self.fail_on:
@@ -96,11 +114,22 @@ class FakePart:
         return self._outcome([a.body_id for a in plan.assignments])
 
     def clear_material(self, body_ids: Sequence[BodyId]) -> OperationResult[PartChangeOutcome]:
+        self._fresh = False
         self.cleared.append(list(body_ids))
         for body_id in body_ids:
             if body_id not in self.fail_on:
                 self.assignments.pop(body_id, None)
         return self._outcome(body_ids)
+
+    def get_preferred_material(self) -> str | None:
+        return self.preferred
+
+    def set_preferred_material(self, name: str) -> OperationResult[None]:
+        if self.fail_preferred_write is not None:
+            return OperationResult.fail("PREFERRED_MATERIAL_WRITE_FAILED", self.fail_preferred_write)
+        self.preferred_writes.append(name)
+        self.preferred = name
+        return OperationResult.success()
 
     def _outcome(self, body_ids: Sequence[BodyId]) -> OperationResult[PartChangeOutcome]:
         failed = {b: self.fail_on[b] for b in body_ids if b in self.fail_on}
@@ -146,8 +175,8 @@ class FakeSheetMetal:
     def read_part_preference(self) -> SheetMetalPartPreference | None:
         return self.preference
 
-    def body_thickness_of(self, body_id: BodyId) -> float | None:
-        return self.thickness.get(body_id)
+    def body_thicknesses(self, body_ids: Iterable[BodyId]) -> Mapping[BodyId, float | None]:
+        return {i: self.thickness.get(i) for i in body_ids}
 
     def set_preferences(self, row: SheetMetalMaterialRow) -> OperationResult[str]:
         self.set_rows.append(row)
@@ -202,6 +231,8 @@ def world(
     sheet_metal_app: bool = False,
     fail_on: Mapping[str, str] | None = None,
     with_display_rules: bool = False,
+    preferred: str | None = None,
+    settings: AssignmentSettings | None = None,
 ) -> World:
     """The baseline rules, without the display material module unless asked: its warning (no coating defined) would
     otherwise ride along on every assignment."""
@@ -210,6 +241,7 @@ def world(
         list(bodies),
         {a.body_id: a for a in assignments},
         fail_on={BodyId(k): v for k, v in (fail_on or {}).items()},
+        preferred=preferred,
     )
     service = MaterialAssignmentService(
         MaterialRuleSet.from_modules(
@@ -225,7 +257,7 @@ def world(
     sheet_metal = FakeSheetMetal(table, part_preference)
     dialogs = FakeDialogs(*answers)
     services = AssignmentServices(service, sheet_metal, SheetMetalAssignmentSupport(table), sheet_metal_app)
-    return World(part, sheet_metal, dialogs, AssignmentSession(services, dialogs))
+    return World(part, sheet_metal, dialogs, AssignmentSession(services, dialogs, settings=settings))
 
 
 def ids(*names: str) -> list[BodyId]:

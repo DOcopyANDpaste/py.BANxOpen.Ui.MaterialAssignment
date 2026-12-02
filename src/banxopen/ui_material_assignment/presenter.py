@@ -1,5 +1,4 @@
-"""Mode: interactive. Reads the view, calls one session gesture, and redraws what the gesture changed. No decisions
-here: those are the session's (the pending list) and the libraries' (everything else)."""
+"""Reads the view, calls one session gesture, and redraws what it changed. No decisions here."""
 
 from __future__ import annotations
 
@@ -48,6 +47,9 @@ class Block(Enum):
     SELECT_ALL = "select_all"
     SELECT_UNASSIGNED = "select_unassigned"
     TABS = "tabs"
+    SHOW_PROPERTIES = "show_properties"
+    SEARCH = "search"
+    """The search box's committed value (Enter, or leaving the box). Each keystroke comes through `on_search`."""
 
 
 class View(Protocol):
@@ -56,18 +58,24 @@ class View(Protocol):
     def set_up_columns(
         self, material: Sequence[Column], assignment: Sequence[Column], pending: Sequence[Column]
     ) -> None: ...
+    def build_pages(self) -> None: ...
+    def reconcile(self) -> None: ...
+    @property
+    def is_building_pages(self) -> bool: ...
     def clear_highlight(self) -> None: ...
     def show_libraries(self, names: Sequence[str], selected: int | None) -> None: ...
     def selected_library_index(self) -> int | None: ...
     def show_sheet_metal_preferences(self, visible: bool) -> None: ...
     def show_filters(self, choices: FilterChoices) -> None: ...
     def selected_filter_indices(self) -> tuple[int | None, int | None, int | None, int | None]: ...
+    def search_text(self) -> str: ...
     def show_material_tree(self, rows: Sequence[TreeRow[MaterialPick]]) -> None: ...
     def show_assignment_tree(self, rows: Sequence[TreeRow[AssignmentRowRef]]) -> None: ...
     def show_pending_tree(self, rows: Sequence[TreeRow[PendingRowRef]]) -> None: ...
     def set_material_label(self, text: str | None, image: str | None) -> None: ...
     def set_assignment_label(self, text: str | None, image: str | None) -> None: ...
     def set_pending_label(self, text: str | None, image: str | None) -> None: ...
+    def set_properties_enabled(self, enabled: bool) -> None: ...
     def selected_body_ids(self) -> list[BodyId]: ...
     def set_selected_bodies(self, body_ids: Sequence[BodyId]) -> None: ...
 
@@ -93,12 +101,15 @@ class MaterialAssignmentPresenter:
     # ---- Dialog callbacks ----
 
     def on_shown(self) -> int:
-        """May fire again on a tab switch: the session keeps the library and filters in use."""
+        """May fire again. The pages are built first, so the rows land on built controls (README: NX Open notes)."""
+        if self._view.is_building_pages:
+            return 0  # fired by the page build itself: it is not a new show
         self._set_up_columns()
+        self._view.build_pages()
         self._view.clear_highlight()
         self._session.show()
+        self._view.set_properties_enabled(self._session.selected_pick is not None)
         self._render()
-        # After the trees are filled, so the message that may come with it is shown over a full dialog.
         select = self._session.check_on_open()
         self._render()
         if select:
@@ -117,6 +128,9 @@ class MaterialAssignmentPresenter:
                     session.set_filter(self._choices.read(*view.selected_filter_indices()))
             case Block.CLEAR_FILTER:
                 session.clear_filter()
+            case Block.SEARCH:
+                session.set_search(view.search_text())
+                view.set_properties_enabled(session.selected_pick is not None)
             case Block.SELECT_ALL:
                 view.set_selected_bodies(session.all_solids())
             case Block.SELECT_UNASSIGNED:
@@ -124,10 +138,17 @@ class MaterialAssignmentPresenter:
                 if ids is not None:
                     view.set_selected_bodies(ids)
             case Block.TABS:
-                # Alongside on_shown: whether a tab switch re-fires dialogShown is unconfirmed. Column setup is
-                # idempotent per page, so both firing is harmless.
-                self._set_up_columns()
+                # No tree work: this fires before NX builds the page (README: NX Open notes).
+                if view.is_building_pages:
+                    return 0
                 view.clear_highlight()
+            case Block.SHOW_PROPERTIES:
+                # Only from the button (README: NX Open notes, Opening a second Block UI dialog).
+                pick = session.selected_pick
+                if pick is None:
+                    self._dialogs.show_error(session.text.select_material_first)
+                else:
+                    self._show_properties(pick.material)
         self._render()
         return 0
 
@@ -155,19 +176,23 @@ class MaterialAssignmentPresenter:
 
     # ---- Material tree ----
 
+    def on_search(self, text: str) -> None:
+        """Each keystroke in the search box, with the text typed so far. Not a dialog callback: it reconciles itself."""
+        self._session.set_search(text)
+        self._view.set_properties_enabled(self._session.selected_pick is not None)
+        self._render()
+
     def on_material_selected(self, pick: MaterialPick | None) -> None:
         self._session.pick(pick)
         self._set_material_label(pick)
+        self._view.set_properties_enabled(pick is not None)
 
     def on_material_hovered(self, pick: MaterialPick | None) -> None:
-        """Hover only retitles the label: moving the pointer across the tree must not repoint what Assign acts on."""
+        """Hover only retitles the label; it never changes the pick."""
         self._set_material_label(pick or self._session.selected_pick)
 
     def material_tooltip(self, pick: MaterialPick) -> str:
         return tooltip(pick, self._session.text)
-
-    def on_material_default_action(self, pick: MaterialPick) -> None:
-        self._show_properties(pick.material)
 
     def material_menu(self, clicked: MaterialPick | None) -> Sequence[MenuItem]:
         return material_menu(self._session, clicked, bool(self._view.selected_body_ids()))
@@ -179,12 +204,12 @@ class MaterialAssignmentPresenter:
             session.refresh()
         elif pick is None:
             return
-        elif item_id == MaterialMenu.PROPERTIES:
-            self._show_properties(pick.material)
         elif item_id == MaterialMenu.ASSIGN:
             session.stage(pick, self._view.selected_body_ids())
         elif item_id == MaterialMenu.APPLY_SHEET_METAL_PREFERENCE and pick.row is not None:
             session.apply_preference_only(pick.row)
+        elif item_id == MaterialMenu.SET_PREFERRED:
+            session.toggle_preferred(pick.material.name)
         self._render()
 
     # ---- Current assignment tree ----
@@ -208,7 +233,17 @@ class MaterialAssignmentPresenter:
             self._add_to_selection(bodies)
         elif item_id == AssignmentMenu.REMOVE_MATERIAL:
             self._session.stage_removal(tuple(dict.fromkeys(b.id for b in bodies)))
+        elif item_id == AssignmentMenu.SET_PREFERRED:
+            material = next((t.material_label for t in targets if not t.is_unassigned), None)
+            if material is not None:
+                self._session.toggle_preferred(material)
         self._render()
+
+    def on_assignment_state_changed(self, row: AssignmentRowRef | None) -> None:
+        """A click on a material's box: "Set as preferred". Redrawn either way: NX has already flipped the box."""
+        if row is not None and row.body is None and not row.is_unassigned:
+            self._session.toggle_preferred(row.material_label)
+        self._redraw_preferred()
 
     # ---- Pending tree ----
 
@@ -227,11 +262,20 @@ class MaterialAssignmentPresenter:
         if item_id == PendingMenu.CLEAR_ALL:
             self._session.clear_pending()
         elif item_id == PendingMenu.REMOVE:
-            # A root row removes the whole entry; a body row just that body from it.
             entries = [t.entry for t in targets if t.row is None]
             body_ids = {t.row.body.id for t in targets if t.row is not None}
             self._session.remove_from_pending(entries, body_ids)
+        elif item_id == PendingMenu.SET_PREFERRED:
+            material = next((t.entry.material.name for t in targets if isinstance(t.entry, PendingAssignment)), None)
+            if material is not None:
+                self._session.toggle_preferred(material)
         self._render()
+
+    def on_pending_state_changed(self, row: PendingRowRef | None) -> None:
+        """A click on an assignment entry's box toggles its preferred change."""
+        if row is not None and row.row is None and isinstance(row.entry, PendingAssignment):
+            self._session.toggle_preferred(row.entry.material.name)
+        self._redraw_preferred()
 
     # ---- Helpers ----
 
@@ -261,6 +305,13 @@ class MaterialAssignmentPresenter:
         _log.debug("Opening the property window for '%s'.", material.name)
         self._property_window.show(material)
 
+    def _redraw_preferred(self) -> None:
+        """Both trees, whatever the session recorded: NX shows a clicked box flipped, right or not."""
+        self._session.take_changes()
+        self._view.show_assignment_tree(assignment_rows(self._session))
+        self._view.show_pending_tree(pending_rows(self._session))
+        self._view.reconcile()
+
     def _render(self) -> None:
         """Redraws only what changed: a rebuilt tree loses its selection."""
         session, view = self._session, self._view
@@ -279,3 +330,4 @@ class MaterialAssignmentPresenter:
             view.show_assignment_tree(assignment_rows(session))
         if Section.PENDING in changes:
             view.show_pending_tree(pending_rows(session))
+        view.reconcile()

@@ -96,6 +96,7 @@ source_modules = [
     "banxopen.ui_material_assignment.rows",
     "banxopen.ui_material_assignment.session",
     "banxopen.ui_material_assignment.presenter",
+    "banxopen.ui_material_assignment.pages",
 ]
 forbidden_modules = ["NXOpen"]
 allow_indirect_imports = true

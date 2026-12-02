@@ -20,9 +20,18 @@ class FakeView:
         self.labels: dict[str, tuple] = {}
         self.filter_indices: tuple[int | None, int | None, int | None, int | None] = (None, None, None, None)
         self.library_index = 0
+        self.properties_enabled: bool | None = None
 
     def set_up_columns(self, material, assignment, pending):
         self.calls.append("columns")
+
+    is_building_pages = False
+
+    def build_pages(self):
+        self.calls.append("build_pages")
+
+    def reconcile(self):
+        self.calls.append("reconcile")
 
     def clear_highlight(self):
         self.calls.append("clear_highlight")
@@ -42,6 +51,11 @@ class FakeView:
     def selected_filter_indices(self):
         return self.filter_indices
 
+    search = ""
+
+    def search_text(self):
+        return self.search
+
     def show_material_tree(self, rows):
         self.trees["materials"] = list(rows)
 
@@ -59,6 +73,9 @@ class FakeView:
 
     def set_pending_label(self, text, image):
         self.labels["pending"] = (text, image)
+
+    def set_properties_enabled(self, enabled):
+        self.properties_enabled = enabled
 
     def selected_body_ids(self):
         return list(self.selected)
@@ -88,7 +105,43 @@ def test_on_shown_fills_every_section_once():
 
     assert view.trees["libraries"] == [PLAIN]
     assert view.trees["materials"] and view.trees["assignments"]
-    assert view.calls[:2] == ["columns", "clear_highlight"]
+    # Columns are known, then the pages are built, before any rows are rendered.
+    assert view.calls[:3] == ["columns", "build_pages", "clear_highlight"]
+    assert view.calls[-1] == "reconcile"
+
+
+def test_a_show_fired_by_the_page_build_itself_does_nothing():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    view.is_building_pages = True
+
+    assert p.on_shown() == 0
+
+    assert view.calls == [] and view.trees == {}
+
+
+def test_a_tab_switch_does_no_tree_work_and_reconciles():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    view.calls.clear()
+
+    p.on_update(Block.TABS)
+
+    assert "columns" not in view.calls and "build_pages" not in view.calls
+    assert view.calls == ["clear_highlight", "reconcile"]
+
+
+def test_a_tab_switch_fired_by_the_page_build_itself_does_nothing():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    view.calls.clear()
+    view.is_building_pages = True
+
+    p.on_update(Block.TABS)
+
+    assert view.calls == []
 
 
 def test_on_shown_puts_the_out_of_sync_body_in_the_selection():
@@ -183,18 +236,52 @@ def test_hover_retitles_the_label_without_repointing_the_pick():
     assert w.session.selected_pick == MaterialPick(STEEL)
 
 
-def test_properties_open_the_property_window_or_say_it_is_unavailable():
+def test_the_properties_button_opens_the_window_for_the_selected_material():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    window = FakePropertyWindow()
+    p, _ = presenter(w, window=window)
+    p.on_shown()
+    p.on_material_selected(MaterialPick(STEEL))
+
+    assert p.on_update(Block.SHOW_PROPERTIES) == 0
+
+    assert window.shown == [STEEL]
+
+
+def test_the_properties_button_with_no_material_selected_says_to_select_one():
     w = world([body("b1")], library(PLAIN, STEEL))
     window = FakePropertyWindow()
     p, _ = presenter(w, window=window)
     p.on_shown()
 
-    p.on_material_default_action(MaterialPick(STEEL))
-    assert window.shown == [STEEL]
+    p.on_update(Block.SHOW_PROPERTIES)
 
-    q, _ = presenter(w)
-    q.on_material_command(MaterialMenu.PROPERTIES, [MaterialPick(STEEL)])
+    assert window.shown == []
+    assert w.dialogs.errors == [w.session.text.select_material_first]
+
+
+def test_the_properties_button_says_when_there_is_no_property_window():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, _ = presenter(w)
+    p.on_shown()
+    p.on_material_selected(MaterialPick(STEEL))
+
+    p.on_update(Block.SHOW_PROPERTIES)
+
     assert w.dialogs.errors == [w.session.text.property_window_unavailable]
+
+
+def test_the_properties_button_is_enabled_only_while_a_material_is_selected():
+    w = world([body("b1")], library(PLAIN, STEEL))
+    p, view = presenter(w)
+    p.on_shown()
+    assert view.properties_enabled is False
+
+    p.on_material_selected(MaterialPick(STEEL))
+    assert view.properties_enabled is True
+
+    p.on_material_selected(None)
+    assert view.properties_enabled is False
 
 
 def test_remove_material_from_the_assignment_tree_stages_the_rows_bodies():

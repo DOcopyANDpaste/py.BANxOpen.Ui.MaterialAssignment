@@ -1,15 +1,14 @@
-"""The Styler dialog, rewired by overriding its callbacks: the generated file is never edited. Each override is one
-delegation to the presenter."""
+"""The Styler dialog with its callbacks overridden, each delegating to the presenter. The generated file is never
+edited."""
 
-# The Styler-generated base class is untyped Python: pyright infers its attributes as None and its callbacks as
-# returning None. These rules would only report that inference here.
+# The generated base class is untyped: pyright infers its attributes as None.
 # pyright: reportOptionalMemberAccess=false, reportIncompatibleMethodOverride=false, reportArgumentType=false
 
 from __future__ import annotations
 
 from banxopen.foundation.nx import BodyResolver
 from banxopen.foundation.ui import NxMessenger, ui_callback
-from banxopen.ui_material_assignment.block_ui_generated import BlockUI
+from banxopen.ui_material_assignment.block_ui_generated import BlockUI_MatAssignment
 from banxopen.ui_material_assignment.presenter import MaterialAssignmentPresenter
 from banxopen.ui_material_assignment.property_window import MaterialPropertyWindow
 from banxopen.ui_material_assignment.session import AssignmentServices, AssignmentSession
@@ -19,7 +18,7 @@ from banxopen.ui_material_assignment.view import MaterialAssignmentView
 TITLE = UiText.DEFAULT.title
 
 
-class MaterialAssignmentDialog(BlockUI):
+class MaterialAssignmentDialog(BlockUI_MatAssignment):
     """Mode: interactive."""
 
     def __init__(
@@ -32,7 +31,7 @@ class MaterialAssignmentDialog(BlockUI):
         self._view: MaterialAssignmentView | None = None
         self._presenter: MaterialAssignmentPresenter | None = None
         super().__init__()  # generated: creates the dialog and registers its callbacks
-        # The Styler generates no cancel callback. Cancel and the title bar's close both come here.
+        # The Styler generates no cancel callback.
         self.theDialog.AddCancelHandler(self.cancel_cb)
 
     @ui_callback(TITLE)
