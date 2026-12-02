@@ -50,6 +50,7 @@ from banxopen.ui_material_assignment.pending import (
     removal_of,
     without_bodies,
 )
+from banxopen.ui_material_assignment.search import NO_SEARCH, MaterialSearch
 from banxopen.ui_material_assignment.text import UiText
 
 _log = logging.getLogger(__name__)
@@ -142,6 +143,8 @@ class AssignmentSession:
         self.current_reference: MaterialLibraryReference | None = None
         self.library: MaterialLibrary | None = None
         self.selected_pick: MaterialPick | None = None
+        self.search: MaterialSearch = NO_SEARCH
+        """The search box's words. Kept across libraries, refreshes and Clear Selections (which clears the filters)."""
 
         # Sheet metal library only: its standards rows, the user's filters, and the rows they leave.
         self.is_sheet_metal_library = False
@@ -273,22 +276,46 @@ class AssignmentSession:
     def clear_filter(self) -> None:
         self.set_filter(NO_FILTER)
 
+    def set_search(self, text: str | None) -> None:
+        """Narrows the material tree as the user types. Unchanged words redraw nothing (a keystroke that only adds a
+        space, say)."""
+        search = MaterialSearch.parse(text)
+        if search == self.search:
+            return
+        self.search = search
+        # Only the tree: the filter dropdowns stay as they are. The rebuilt tree has no selection, so neither do we.
+        self.selected_pick = None
+        self._changed(Section.MATERIALS)
+
     def material_tree(self) -> tuple[tuple[MaterialCategoryNode, ...], Mapping[str, tuple[SheetMetalMaterialRow, ...]]]:
         """The categories, and for a sheet metal library the rows under each material (by case-folded name). A filter
-        hides materials with no row left; with none, every material is listed (one with no row can go on a solid)."""
+        hides materials with no row left; with none, every material is listed. The search then keeps the materials
+        and rows it matches; a material whose rows all fail goes with them."""
         library = self.library
         if library is None:
             return (), {}
+        search = self.search
         if not self.is_sheet_metal_library:
-            return self._materials.category_tree(library), {}
+            materials = tuple(m for m in library.materials if search.matches_material(m))
+            return self._materials.category_tree(dataclasses.replace(library, materials=materials)), {}
+        by_name = {m.name.casefold(): m for m in library.materials}
         rows_by_material: dict[str, list[SheetMetalMaterialRow]] = {}
         for row in self.filtered_rows:
-            rows_by_material.setdefault(row.physical_material_name.casefold(), []).append(row)
-        materials = (
-            library.materials
-            if self.filter.is_empty
-            else tuple(m for m in library.materials if m.name.casefold() in rows_by_material)
-        )
+            key = row.physical_material_name.casefold()
+            parent = by_name.get(key)
+            if parent is not None and search.matches_row(parent, row):
+                rows_by_material.setdefault(key, []).append(row)
+        has_rows = {r.physical_material_name.casefold() for r in self.filtered_rows}
+
+        def listed(m: Material) -> bool:
+            key = m.name.casefold()
+            if key in rows_by_material:
+                return True
+            if not self.filter.is_empty or key in has_rows:
+                return False  # filtered out, or every row of it failed the search
+            return search.matches_material(m)  # no row at all: listed on its own name
+
+        materials = tuple(m for m in library.materials if listed(m))
         categories = self._materials.category_tree(dataclasses.replace(library, materials=materials))
         return categories, {k: tuple(v) for k, v in rows_by_material.items()}
 
@@ -357,6 +384,10 @@ class AssignmentSession:
 
     def stage(self, pick: MaterialPick, selected_ids: Sequence[BodyId]) -> bool:
         """Add to pending (README: A). False when nothing was staged."""
+        if self.is_sheet_metal_library and pick.row is None:
+            # A sheet metal library assigns its rows (standard, grade, thickness), never the bare grade.
+            self._dialogs.show_error(self.text.pick_sheet_metal_option(pick.material.name))
+            return False
         self._materials.rescan()
         targets = self._selected_targets(selected_ids)
         if targets is None:

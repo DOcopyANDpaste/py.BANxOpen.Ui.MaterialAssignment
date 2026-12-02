@@ -51,6 +51,11 @@ class FakeView:
     def selected_filter_indices(self):
         return self.filter_indices
 
+    search = ""
+
+    def search_text(self):
+        return self.search
+
     def show_material_tree(self, rows):
         self.trees["materials"] = list(rows)
 

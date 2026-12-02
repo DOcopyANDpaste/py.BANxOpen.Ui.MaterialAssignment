@@ -273,14 +273,16 @@ def test_the_latest_action_replaces_an_earlier_claim():
     assert isinstance(second, PendingAssignment) and second.material == STEEL
 
 
-def test_a_plain_material_on_a_sheet_metal_body_needs_a_row():
-    w = sheet_metal_world(body("sm", BodyKind.SHEET_METAL))
-    s = opened(w)
+def test_a_sheet_metal_library_never_assigns_a_bare_grade():
+    """Not to sheet metal, and not to a solid either: only the rows under a grade are assignable there."""
+    for kind in (BodyKind.SHEET_METAL, BodyKind.SOLID):
+        w = sheet_metal_world(body("b", kind))
+        s = opened(w)
 
-    assert not s.stage(MaterialPick(AL2024), ids("sm"))
+        assert not s.stage(MaterialPick(AL2024), ids("b"))
 
-    assert w.dialogs.errors == [s.text.sheet_metal_needs_row("2024-O")]
-    assert s.pending == []
+        assert w.dialogs.errors == [s.text.pick_sheet_metal_option("2024-O")]
+        assert s.pending == []
 
 
 def test_a_second_sheet_metal_material_in_the_part_is_a_conflict():

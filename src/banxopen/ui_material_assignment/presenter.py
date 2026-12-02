@@ -48,6 +48,8 @@ class Block(Enum):
     SELECT_UNASSIGNED = "select_unassigned"
     TABS = "tabs"
     SHOW_PROPERTIES = "show_properties"
+    SEARCH = "search"
+    """The search box's committed value (Enter, or leaving the box). Each keystroke comes through `on_search`."""
 
 
 class View(Protocol):
@@ -66,6 +68,7 @@ class View(Protocol):
     def show_sheet_metal_preferences(self, visible: bool) -> None: ...
     def show_filters(self, choices: FilterChoices) -> None: ...
     def selected_filter_indices(self) -> tuple[int | None, int | None, int | None, int | None]: ...
+    def search_text(self) -> str: ...
     def show_material_tree(self, rows: Sequence[TreeRow[MaterialPick]]) -> None: ...
     def show_assignment_tree(self, rows: Sequence[TreeRow[AssignmentRowRef]]) -> None: ...
     def show_pending_tree(self, rows: Sequence[TreeRow[PendingRowRef]]) -> None: ...
@@ -125,6 +128,9 @@ class MaterialAssignmentPresenter:
                     session.set_filter(self._choices.read(*view.selected_filter_indices()))
             case Block.CLEAR_FILTER:
                 session.clear_filter()
+            case Block.SEARCH:
+                session.set_search(view.search_text())
+                view.set_properties_enabled(session.selected_pick is not None)
             case Block.SELECT_ALL:
                 view.set_selected_bodies(session.all_solids())
             case Block.SELECT_UNASSIGNED:
@@ -169,6 +175,12 @@ class MaterialAssignmentPresenter:
         return 0
 
     # ---- Material tree ----
+
+    def on_search(self, text: str) -> None:
+        """Each keystroke in the search box, with the text typed so far. Not a dialog callback: it reconciles itself."""
+        self._session.set_search(text)
+        self._view.set_properties_enabled(self._session.selected_pick is not None)
+        self._render()
 
     def on_material_selected(self, pick: MaterialPick | None) -> None:
         self._session.pick(pick)

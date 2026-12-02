@@ -129,13 +129,15 @@ def material_rows(session: AssignmentSession) -> tuple[TreeRow[MaterialPick], ..
     """Categories (not pickable), their materials, and under each material of a sheet metal library the standards file
     rows the filters leave: the Sheet Metal Preferences materials the user actually picks."""
     categories, rows_by_material = session.material_tree()
-    return tuple(_category(c, rows_by_material) for c in categories)
+    # A search opens every level, so each match is in sight.
+    expand = not session.search.is_empty
+    return tuple(_category(c, rows_by_material, expand) for c in categories)
 
 
 def _category(
-    node: MaterialCategoryNode, by_material: Mapping[str, tuple[SheetMetalMaterialRow, ...]]
+    node: MaterialCategoryNode, by_material: Mapping[str, tuple[SheetMetalMaterialRow, ...]], expand: bool
 ) -> TreeRow[MaterialPick]:
-    children = [_category(c, by_material) for c in node.children]
+    children = [_category(c, by_material, expand) for c in node.children]
     for material in node.materials:
         density = density_text(material)
         rows = by_material.get(material.name.casefold(), ())
@@ -152,9 +154,10 @@ def _category(
                     )
                     for row in rows
                 ),
+                expanded=expand,
             )
         )
-    return TreeRow(node.display_name, None, children=tuple(children))
+    return TreeRow(node.display_name, None, children=tuple(children), expanded=expand)
 
 
 def density_text(material: Material) -> str:
@@ -485,8 +488,10 @@ def material_menu(session: AssignmentSession, clicked: MaterialPick | None, has_
     text = session.text
     if clicked is None:
         return (MenuItem(MaterialMenu.REFRESH, text.menu_refresh),)
-    # Assignment needs a target, and the selection block is the only source of one.
-    items = [MenuItem(MaterialMenu.ASSIGN, text.menu_add_to_pending, has_bodies)]
+    # Assignment needs a target, and the selection block is the only source of one. A sheet metal library assigns its
+    # rows, never the bare grade above them.
+    assignable = clicked.row is not None or not session.is_sheet_metal_library
+    items = [MenuItem(MaterialMenu.ASSIGN, text.menu_add_to_pending, has_bodies and assignable)]
     # Sets the part's preferences straight away. Only a row can be applied, and only on a part with no solid body:
     # once there are bodies, the preferences go with their material.
     if session.is_sheet_metal_library and not session.part_has_solid:

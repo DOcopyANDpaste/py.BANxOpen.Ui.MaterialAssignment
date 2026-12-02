@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- Live search in the material tree (`txt_MatSearch`, NX 2412+ `SetKeystrokeCallbackHandler`). Case-insensitive; every word must appear, in any order. It searches material name and description and, in a sheet metal library, each row's name and description plus its grade's. Only matching materials and rows are shown, categories without a match are dropped, and every level is expanded. It narrows what the Sheet Metal Preferences filters leave and outlives Clear Selections and library changes. Matching lives in `search.py` (NX-free).
+
 ### Changed
+- In a sheet metal library, a grade (for example `7075-T6`) can no longer be added to pending: "Add to pending" is greyed out on it and stays enabled on its rows. `stage` refuses a grade too (`UiText.pick_sheet_metal_option`). A material with no rows is therefore assignable only from its ordinary library.
 - Faster on parts with many bodies. Each gesture reads the part once (`MaterialAssignmentService.rescan` at its start), and Apply re-reads it once after each entry. Before, every plan and apply call rescanned the part twice and measured each solid's volume, roughly 7 scans per entry. Sheet metal thicknesses are read in one pass (`SheetMetalServices.body_thicknesses`). A test (`test_each_gesture_scans_the_part_once...`) keeps it that way.
 - Tree handler errors go through Foundation's `guarded_handler`, so their traceback reaches the Listing Window too. The property window reports NX's actual error, not only the .dlx hint.
 - The tab-page build steps log at debug (`BANXOPEN_DEBUG=1`); only failures are warnings. The NX-specific reasoning moved from code comments to the README's "NX Open notes".

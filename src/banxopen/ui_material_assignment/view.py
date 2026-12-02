@@ -49,6 +49,7 @@ MATERIAL_LABEL = "lbl_MaterialDisplay"
 ASSIGNMENT_LABEL = "lbl_MaterialDisplay1"
 PENDING_LABEL = "lbl_MaterialDisplay2"
 PROPERTIES_BUTTON = "btn_MatProp"
+SEARCH_BOX = "txt_MatSearch"
 
 _UPDATES = {
     LIBRARY_ENUM: Block.LIBRARY,
@@ -61,6 +62,7 @@ _UPDATES = {
     SELECT_UNASSIGNED_BUTTON: Block.SELECT_UNASSIGNED,
     TAB_CONTROL: Block.TABS,
     PROPERTIES_BUTTON: Block.SHOW_PROPERTIES,
+    SEARCH_BOX: Block.SEARCH,
 }
 
 # The tab pages, in BlockUI_MatAssignment.dlx order.
@@ -168,6 +170,7 @@ class MaterialAssignmentView:
         self._tabs = self._find(TAB_CONTROL)
         self._labels = {k: self._find(k) for k in (MATERIAL_LABEL, ASSIGNMENT_LABEL, PENDING_LABEL)}
         self._properties_button = self._find(PROPERTIES_BUTTON)
+        self._search_box = self._find(SEARCH_BOX)
         material_tree, assignment_tree, pending_tree = (
             self._find(MATERIAL_TREE),
             self._find(ASSIGNMENT_TREE),
@@ -195,6 +198,12 @@ class MaterialAssignmentView:
     def connect(self, presenter: MaterialAssignmentPresenter) -> None:
         """Registers the tree handlers (tree events do not reach update_cb)."""
         p = presenter
+        if self._search_box is not None:
+            # NX 2412+: called on every keystroke with the text typed so far; returns nothing. (SetKeystrokeCallback,
+            # which returned int, is deprecated.)
+            self._search_box.SetKeystrokeCallbackHandler(
+                guarded_handler("material search", lambda _block, typed: p.on_search(str(typed or "")))
+            )
         materials, assignments, pending = self._materials.binding, self._assignments.binding, self._pending.binding
         if materials is not None:
             tree = self._materials.tree
@@ -351,6 +360,9 @@ class MaterialAssignmentView:
             return _selected_index(self._filters[block_id], self._filter_counts.get(block_id, 0))
 
         return index(STANDARD_ENUM), index(SM_MATERIAL_ENUM), index(SM_THICKNESS_ENUM), index(SM_BEND_RADIUS_ENUM)
+
+    def search_text(self) -> str:
+        return str(self._search_box.Value or "") if self._search_box is not None else ""
 
     @staticmethod
     def _choices(choices: FilterChoices) -> tuple[tuple[str, FilterChoice[Any]], ...]:

@@ -182,6 +182,12 @@ class UiText:
             "narrow the rows."
         )
 
+    def pick_sheet_metal_option(self, material: str) -> str:
+        return (
+            f"'{material}' is a grade: a sheet metal library assigns one of its options.{_PARA}"
+            f"Expand '{material}' in the material tree and pick a row under it (Standard, thickness, bend radius)."
+        )
+
     def no_solid_selected_for_row(self, row: str) -> str:
         return (
             f"No solid body is selected. This part has bodies, so '{row}' has to be assigned to them: the Sheet Metal "
