@@ -3,7 +3,7 @@ name = "banxopen-ui-material-assignment"
 description = "BANxOpen Material Assignment: the NX Block UI dialog that assigns physical materials to bodies."
 dynamic = ["version"]
 requires-python = "==3.12.*"          # must match the NX embedded Python (3.12)
-dependencies = ["banxopen-foundation>=1.1.0", "banxopen-materials>=1.0.0", "banxopen-sheetmetal>=1.1.0"]
+dependencies = ["banxopen-foundation>=1.0,<2", "banxopen-materials>=1.0,<2", "banxopen-sheetmetal>=1.0,<2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov", "ruff", "pyright", "import-linter", "pre-commit"]

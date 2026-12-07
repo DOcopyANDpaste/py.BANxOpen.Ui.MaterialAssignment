@@ -8,3 +8,6 @@ __pycache__/
 *.egg-info/
 .import_linter_cache/
 docs/migration/
+
+# Test folders built by scripts/build_test_folder.py
+dist/

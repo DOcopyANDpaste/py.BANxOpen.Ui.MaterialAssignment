@@ -1,0 +1,7 @@
+!
+! BANxOpen ribbon tab. Its groups list buttons defined in the menu files (BANxOpen_*.men).
+!
+TITLE  BANxOpen
+VERSION 170
+
+GROUP  rbn_banxopen_materials.grb

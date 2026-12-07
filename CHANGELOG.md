@@ -1,6 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - Unreleased (first release to users)
+
+The first release of the Material Assignment tool to users. From here on, versions follow semantic versioning.
+
+### Added in this release
+- **One-folder deployment.** `scripts/build_test_folder.py` builds a folder a tester sets as `UGII_USER_DIR`: the launcher, the dialogs, the menu and ribbon files, the four packages in `lib\banxopen\`, the configuration (`--config-from`) and `VERSION.txt`. It refuses uncommitted repos and import-checks the built `lib` on its own.
+- **The launcher finds its libraries** (`application/MaterialAssignment.py`): `<folder>\lib` goes first on `sys.path`, replacing hand-edited `sys.path` lines in deployed copies. From a repo checkout it changes nothing.
+- **Menu and ribbon:** `startup/BANxOpen_MaterialAssignment.men` adds "BA Assign Material..." to the Materials menu, as the C# tool did, running the Python launcher. `startup/rbn_banxopen.rtb` and `rbn_banxopen_materials.grb` add a BANxOpen ribbon tab with the same button.
+- **Load location logged:** the syslog says which folder the tool was loaded from.
+- `tests/test_imports.py`: every module imports (NX ones under Foundation's `fake_nxopen`), and the launcher's bootstrap is tested.
+- **Depends on** `banxopen-foundation>=1.0,<2`, `banxopen-materials>=1.0,<2`, `banxopen-sheetmetal>=1.0,<2`. Those releases carry the requirement fix (`CreateRequirementBuilder` with `Requirement.Null`), without which every requirement write failed in NX 2606.
+
 
 ### Added
 - Live search in the material tree (`txt_MatSearch`, NX 2412+ `SetKeystrokeCallbackHandler`). Case-insensitive; every word must appear, in any order. It searches material name and description and, in a sheet metal library, each row's name and description plus its grade's. Only matching materials and rows are shown, categories without a match are dropped, and every level is expanded. It narrows what the Sheet Metal Preferences filters leave and outlives Clear Selections and library changes. Matching lives in `search.py` (NX-free).
@@ -52,9 +63,13 @@
 - **Breaking:** targets NX 2606 (Designcenter) and its embedded CPython 3.12. `requires-python` is now `==3.12.*` (was `==3.11.*`), and the code uses 3.12+ syntax (type-parameter generics such as `class OperationResult[T]`), so it no longer runs on NX 2412's Python 3.11.
 - Every module starts with `from __future__ import annotations`, enforced by ruff (`required-imports`). Python 3.12 evaluates annotations as soon as the code is run, so a class naming itself in an annotation, or a name imported only under `TYPE_CHECKING`, raised `NameError` on import (for example `from banxopen.foundation.nx import NxSessionContext`). Multi-exception `except` clauses are parenthesised again (`except A, B:` needs Python 3.14).
 
-## [1.0.0] - 2026-10-28
+## Pre-release history
 
-### Added
+Development versions before the first release to users; kept for reference.
+
+### Pre-release 1.0.0 - 2026-10-28
+
+#### Added
 - Python port of C# BANxOpen.Ui.MaterialAssignment for NX 2412 (CPython 3.11).
 - Needs BANxOpen.Foundation 1.1.0 (ui-kit trees and menus) and BANxOpen.SheetMetal 1.1.0
   (`set_preferences` holds its own undo mark).

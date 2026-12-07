@@ -1,0 +1,15 @@
+! BANxOpen Material Assignment: the "BA Assign Material..." button in the Materials menu.
+! NX reads this from UGII_USER_DIR\startup at start-up. ACTIONS runs the Python launcher (the C# version ran a DLL).
+! The ribbon tab (rbn_banxopen.rtb) shows the same button.
+VERSION 120
+
+EDIT UG_GATEWAY_MAIN_MENUBAR
+
+!UG_MATERIALS
+MENU UG_MATERIALS
+    BUTTON BA_Assign_Material
+    LABEL &BA Assign Material...
+    MESSAGE BA: Assign Material to Bodies
+    BITMAP ${UGII_USER_DIR}\application\_attachments\MaterialAssignment.bmp
+    ACTIONS ${UGII_USER_DIR}\application\MaterialAssignment.py
+END_OF_MENU

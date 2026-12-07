@@ -280,10 +280,42 @@ Text lives with whatever produces it. The dialog shows a library's message as-is
 Keep the `{...}` values. A describer's members can be overridden in a subclass passed to `MaterialEngine.create`,
 `SheetMetalServices.create` or `AssignmentSession`.
 
-## Running in NX
+## Deploying for testing: one folder set as UGII_USER_DIR
 
-1. Put the five repos' `src` folders on `UGII_PYTHONPATH` and this repo's `application` folder on the dialog search
-   path (`UGII_USER_DIR\application`, or `custom_dirs.dat`), as the library's runtime-and-deployment notes describe.
+Build the folder from the four repos (each committed, on `ma-ship` or `main`):
+
+```powershell
+.venv\Scripts\python scripts\build_test_folder.py --config-from "%UGII_USER_DIR%"
+```
+
+It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
+
+| Folder | Holds |
+|---|---|
+| `application\` | `MaterialAssignment.py` (the launcher), the two `.dlx` files, `_attachments\MaterialAssignment.bmp` |
+| `startup\` | `BANxOpen_MaterialAssignment.men` (the "BA Assign Material..." button in the Materials menu), `rbn_banxopen.rtb` + `rbn_banxopen_materials.grb` (the BANxOpen ribbon tab) |
+| `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
+| `SHEETMETAL\`, `MATERIALS\` | the configuration, copied from `--config-from` (the testers' own user directory no longer holds it once `UGII_USER_DIR` points here) |
+| `VERSION.txt` | the repo, branch, commit and version of each package |
+
+- **The build checks itself.** It refuses a repo with uncommitted changes, then imports every module from the built
+  `lib` alone (NXOpen stood in for), so a missing file fails the build. It warns when the icon is missing.
+- **The tester** sets `UGII_USER_DIR` to the folder and restarts NX. NX finds the `.dlx` files in `application\` and
+  reads `startup\` at start-up. The launcher puts `<folder>\lib` first on `sys.path`, so no other environment
+  variable or path edit is needed.
+- **Configuration** is found as everywhere in BANxOpen: `UGII_USER_DIR`, then `UGII_GROUP_DIR`, then
+  `UGII_SITE_DIR`. The material library folder is the first `MATERIALS` holding a `*.xml`, else NX's own. The syslog
+  names the library folder and the folder the code was loaded from.
+- **To verify in NX** on the first test: that the menu button's `ACTIONS` runs the `.py` launcher, and whether the
+  ribbon tab appears by itself or has to be added once (Customize). Alt+F8 → `MaterialAssignment.py` always works.
+- **Personal settings:** while `UGII_USER_DIR` points at the test folder, NX settings kept in the tester's own user
+  directory don't apply.
+
+## Running from the repos (development)
+
+1. Put the repos' `src` folders on `UGII_PYTHONPATH` and this repo's `application` folder on the dialog search path
+   (`UGII_USER_DIR\application`, or `custom_dirs.dat`). With no `lib` folder beside it, the launcher leaves
+   `sys.path` alone.
 2. Alt+F8, `application\MaterialAssignment.py`. With `BANXOPEN_DEV=1` the packages are reloaded on every run.
 
 The two `*_generated.py` files were written by hand, not generated. Regenerate each from its `.dlx` with the

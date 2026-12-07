@@ -1,0 +1,7 @@
+!
+! BANxOpen ribbon group: Materials. BA_Assign_Material is defined in BANxOpen_MaterialAssignment.men.
+!
+TITLE  Materials
+VERSION 170
+
+BUTTON BA_Assign_Material

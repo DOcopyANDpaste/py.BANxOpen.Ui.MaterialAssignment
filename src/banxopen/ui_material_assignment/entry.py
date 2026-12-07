@@ -5,18 +5,26 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 import NXOpen
 
 from banxopen.foundation.nx import BodyResolver, NxDialogText, NxSessionContext, install_nx_logging
 from banxopen.foundation.ui import NxMessenger, launch_dialog
 from banxopen.materials.nx import MaterialEngine
 from banxopen.sheetmetal.nx import SheetMetalServices
+from banxopen.ui_material_assignment import __version__
 from banxopen.ui_material_assignment.dialog import TITLE, MaterialAssignmentDialog
 from banxopen.ui_material_assignment.session import AssignmentServices
+
+_log = logging.getLogger(__name__)
 
 
 def main() -> None:
     install_nx_logging(NXOpen.Session.GetSession())
+    # Which copy runs: the deployed lib folder, or a developer's checkout.
+    _log.info("Material Assignment %s, loaded from %s", __version__, Path(__file__).resolve().parents[2])
     messenger = NxMessenger(TITLE)
     started = NxSessionContext.try_initialize()
     if not started.ok or started.value is None:
