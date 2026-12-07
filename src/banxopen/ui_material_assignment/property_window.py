@@ -17,11 +17,14 @@ from banxopen.materials import Material, MaterialPropertyValue
 from banxopen.ui_material_assignment.material_display_generated import MaterialDisplay_UIBlock
 from banxopen.ui_material_assignment.rows import property_columns, property_rows
 from banxopen.ui_material_assignment.text import UiText
+from banxopen.ui_material_assignment.view import size_tree
 
 _log = logging.getLogger(__name__)
 
 IMAGE_LABEL = "lbl_Image"
 PROPERTY_TREE = "MaterialPropTree"
+TREE_SIZE = (560, 420)
+"""The property tree's width and height, in pixels, when the window opens (its columns, rows.py, take 510)."""
 
 
 class _Popup(MaterialDisplay_UIBlock):
@@ -35,6 +38,17 @@ class _Popup(MaterialDisplay_UIBlock):
 
     def cancel_cb(self) -> int:
         return 0
+
+    def initialize_cb(self) -> None:
+        """The title and the opening size: both have to be set before NX lays the dialog out."""
+        super().initialize_cb()  # generated: finds the blocks
+        top = self.theDialog.TopBlock
+        title = self._text.property_window_title(self._material.name)
+        try:
+            top.Label = title  # the dialog's own title is its top block's label
+        except Exception as ex:  # noqa: BLE001  (an NX refusal of any kind: the title is cosmetic)
+            _log.warning("Material property window title '%s' could not be set: %s", title, ex)
+        size_tree(top.FindBlock(PROPERTY_TREE), *TREE_SIZE)
 
     def dialogShown_cb(self) -> None:  # noqa: N802  (Styler name)
         """Fills the tree once: this can fire again, and inserting a column twice throws."""

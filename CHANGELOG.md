@@ -9,6 +9,9 @@ The first release of the Material Assignment tool to users. From here on, versio
 - **The launcher finds its libraries** (`application/MaterialAssignment.py`): `<folder>\lib` goes first on `sys.path`, replacing hand-edited `sys.path` lines in deployed copies. From a repo checkout it changes nothing.
 - **Menu and ribbon:** `startup/BANxOpen_MaterialAssignment.men` adds "BA Assign Material..." to the Materials menu, as the C# tool did, running the Python launcher. `startup/rbn_banxopen.rtb` and `rbn_banxopen_materials.grb` add a BANxOpen ribbon tab with the same button.
 - **Load location logged:** the syslog says which folder the tool was loaded from.
+- **Bigger dialogs on open:** each tree gets an opening size (`view.TREE_SIZE`, 720 x 480; the property window's `TREE_SIZE`, 560 x 420), set in `initialize_cb`, so both windows open larger. They still resize.
+- **The property window is titled** "Material Property: {material name}" (`UiText.property_window_title`).
+- **Descriptions** of materials from NX's own libraries now show in the material tree and its search, through the Materials parser fix. A sheet metal row's description (its grade) is unchanged.
 - `tests/test_imports.py`: every module imports (NX ones under Foundation's `fake_nxopen`), and the launcher's bootstrap is tested.
 - **Depends on** `banxopen-foundation>=1.0,<2`, `banxopen-materials>=1.0,<2`, `banxopen-sheetmetal>=1.0,<2`. Those releases carry the requirement fix (`CreateRequirementBuilder` with `Requirement.Null`), without which every requirement write failed in NX 2606.
 

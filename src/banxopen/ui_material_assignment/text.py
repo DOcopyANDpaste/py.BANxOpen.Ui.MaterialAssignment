@@ -27,6 +27,11 @@ class UiText:
     title = "Material Assignment"
     sheet_metal_preferences_title = "Sheet Metal Preferences"
 
+    # ---- Window titles ----
+
+    def property_window_title(self, material: str) -> str:
+        return f"Material Property: {material}"
+
     # ---- Context menus ----
 
     menu_add_to_pending = "Add to pending"

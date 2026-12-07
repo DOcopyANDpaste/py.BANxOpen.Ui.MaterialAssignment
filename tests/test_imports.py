@@ -47,3 +47,41 @@ def test_the_launcher_puts_a_deployed_lib_folder_first(tmp_path: Path, monkeypat
     with fake_nxopen():
         runpy.run_path(str(launcher), run_name="launcher_under_test")
     assert sys.path[0] == str(tmp_path / "lib")
+
+
+# ---- Dialog sizes and titles (NX blocks stood in for) ----
+
+
+class _Tree:
+    Name = "MaterialTree"
+    Width = 0
+    Height = 0
+
+
+class _RefusingTree(_Tree):
+    def __setattr__(self, name: str, value: object) -> None:
+        raise RuntimeError("NX refused")
+
+
+def test_size_tree_sets_the_opening_size():
+    with fake_nxopen():
+        from banxopen.ui_material_assignment.view import size_tree
+
+        tree = _Tree()
+        size_tree(tree, 720, 480)  # type: ignore[arg-type]  # a stand-in tree
+        size_tree(None, 720, 480)  # a missing block is left alone
+    assert (tree.Width, tree.Height) == (720, 480)
+
+
+def test_size_tree_warns_when_nx_refuses(caplog: pytest.LogCaptureFixture):
+    with fake_nxopen():
+        from banxopen.ui_material_assignment.view import size_tree
+
+        size_tree(_RefusingTree(), 720, 480)  # type: ignore[arg-type]  # a stand-in tree
+    assert "could not be sized to 720x480" in caplog.text
+
+
+def test_the_property_window_is_titled_with_the_material():
+    from banxopen.ui_material_assignment.text import UiText
+
+    assert UiText.DEFAULT.property_window_title("RUBBER 60 DURO") == "Material Property: RUBBER 60 DURO"

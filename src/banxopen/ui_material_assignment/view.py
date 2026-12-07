@@ -51,6 +51,10 @@ PENDING_LABEL = "lbl_MaterialDisplay2"
 PROPERTIES_BUTTON = "btn_MatProp"
 SEARCH_BOX = "txt_MatSearch"
 
+TREE_SIZE = (720, 480)
+"""Each tree's width and height, in pixels, when the dialog opens: they decide its opening size. Wide enough for the
+current-assignment columns (rows.py), the widest. The trees still stretch with the dialog."""
+
 _UPDATES = {
     LIBRARY_ENUM: Block.LIBRARY,
     STANDARD_ENUM: Block.FILTER,
@@ -176,6 +180,8 @@ class MaterialAssignmentView:
             self._find(ASSIGNMENT_TREE),
             self._find(PENDING_TREE),
         )
+        for tree in (material_tree, assignment_tree, pending_tree):
+            size_tree(tree, *TREE_SIZE)
         self._materials: _NxTreePage[MaterialPick] = _NxTreePage(
             "material", material_tree, TreeBinding(material_tree) if material_tree else None, preselect_timeout=250.0
         )
@@ -451,6 +457,18 @@ class MaterialAssignmentView:
         if block is None:
             _log.warning("Dialog block '%s' is missing; the features that use it are disabled.", block_id)
         return block
+
+
+def size_tree(tree: NXOpen.BlockStyler.Tree | None, width: int, height: int) -> None:
+    """A tree's opening size, in pixels; the dialog opens big enough to hold it. Call from initialize_cb, before NX
+    lays the dialog out. A tree NX refuses to size keeps its own size, with a warning: the dialog works the same."""
+    if tree is None:
+        return
+    try:
+        tree.Width = width
+        tree.Height = height
+    except Exception as ex:  # noqa: BLE001  (an NX refusal of any kind: the size is cosmetic)
+        _log.warning("Tree '%s' could not be sized to %dx%d: %s", tree.Name, width, height, ex)
 
 
 def _set_enum(block: Any, members: Sequence[str], selected: int | None) -> None:
