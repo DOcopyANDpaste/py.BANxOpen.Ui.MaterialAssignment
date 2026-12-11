@@ -85,3 +85,10 @@ def test_the_property_window_is_titled_with_the_material():
     from banxopen.ui_material_assignment.text import UiText
 
     assert UiText.DEFAULT.property_window_title("RUBBER 60 DURO") == "Material Property: RUBBER 60 DURO"
+
+
+def test_the_launcher_without_file_stops_rather_than_guessing_a_lib_folder():
+    """No `__file__` means the custom directory is unknown: a clear error, not a later ModuleNotFoundError."""
+    code = compile(LAUNCHER.read_text(encoding="utf-8"), "MaterialAssignment.py", "exec")
+    with pytest.raises(RuntimeError, match="without __file__"):
+        exec(code, {"__name__": "launcher_under_test"})

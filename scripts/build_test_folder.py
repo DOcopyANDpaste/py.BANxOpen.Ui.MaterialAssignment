@@ -1,6 +1,7 @@
-"""Build the Material Assignment test folder: one folder a tester sets as UGII_USER_DIR; NX does the rest.
+"""Build the Material Assignment test folder: one NX custom directory (listed in custom_dirs.dat) plus the standards
+folders its environment variables point at.
 
-    .venv\\Scripts\\python scripts\\build_test_folder.py --config-from "%UGII_USER_DIR%"
+    .venv\\Scripts\\python scripts\\build_test_folder.py --config-from "<folder holding MATERIALS and SHEETMETAL>"
 
 The folder (under dist\\ unless --out is given):
 
@@ -8,9 +9,13 @@ The folder (under dist\\ unless --out is given):
       application\\     MaterialAssignment.py, the .dlx files, _attachments\\MaterialAssignment.bmp
       startup\\         the menu button (.men) and the BANxOpen ribbon tab (.rtb, .grb)
       lib\\banxopen\\    foundation, materials, sheetmetal, ui_material_assignment (each repo's src)
-      SHEETMETAL\\, MATERIALS\\   the configuration, copied from --config-from when given
+      standards\\MATERIALS\\, standards\\SHEETMETAL\\   the standards, copied from --config-from when given
+      custom_dirs.dat  an example listing this folder, for UGII_CUSTOM_DIRECTORY_FILE or to merge into the site's
+      nx_env.bat       an example setting the NX session's variables (UGII_CUSTOM_DIRECTORY_FILE, NX_ENV_*)
+      INSTALL.txt      what the tester does with the two
       VERSION.txt      repo, branch, commit and package version of each
 
+The NX_ENV_* names are read from the built lib's Foundation standards.json, so the examples match what the code reads.
 The sibling repos are read from the folder this repo sits in. Every repo must be clean and on one of the allowed
 branches, so a folder always traces back to commits. Last, every module is imported from the built lib alone (NXOpen
 stood in for by Foundation's fake_nxopen), so a missing or stale file fails the build, not the tester.
@@ -20,6 +25,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -37,7 +43,9 @@ PACKAGES = (  # (repo folder, package) in dependency order
     (REPO.name, "ui_material_assignment"),
 )
 ALLOWED_BRANCHES = ("ma-ship", "main")
-CONFIG_FOLDERS = ("SHEETMETAL", "MATERIALS")
+STANDARDS_FOLDERS = {"MATERIAL": "MATERIALS", "SHEETMETAL": "SHEETMETAL"}
+"""Foundation standards.json module -> the folder copied from --config-from into standards\\."""
+STANDARDS_MAP = Path("lib") / "banxopen" / "foundation" / "standards.json"
 ICON = Path("_attachments") / "MaterialAssignment.bmp"
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc")
 
@@ -101,13 +109,68 @@ def _copy_tool_files(target: Path) -> list[str]:
     return warnings
 
 
-def _copy_config(source: Path, target: Path) -> list[str]:
-    copied = [name for name in CONFIG_FOLDERS if (source / name).is_dir()]
+def _copy_standards(source: Path, standards: Path) -> list[str]:
+    copied = [name for name in STANDARDS_FOLDERS.values() if (source / name).is_dir()]
     for name in copied:
-        shutil.copytree(source / name, target / name, ignore=IGNORED)
+        shutil.copytree(source / name, standards / name, ignore=IGNORED)
     if not copied:
-        return [f"--config-from {source} has none of {', '.join(CONFIG_FOLDERS)}; no configuration was copied."]
+        folders = ", ".join(STANDARDS_FOLDERS.values())
+        return [f"--config-from {source} has none of {folders}; no standards were copied."]
     return []
+
+
+def _standard_variables(target: Path) -> dict[str, str]:
+    """Module -> variable, from the built Foundation's standards.json: the names the deployed code reads."""
+    path = target / STANDARDS_MAP
+    try:
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as ex:
+        raise BuildError(f"The built lib has no usable {STANDARDS_MAP}: {ex}") from ex
+    if not isinstance(document, dict) or not document:
+        raise BuildError(f"{path} does not map a module to a variable.")
+    return {str(module).upper(): str(variable).strip() for module, variable in document.items()}
+
+
+def _write_session_files(target: Path) -> tuple[str, list[str]]:
+    """custom_dirs.dat, nx_env.bat and INSTALL.txt; returns INSTALL.txt's text and warnings."""
+    warnings: list[str] = []
+    custom_dirs = target / "custom_dirs.dat"
+    custom_dirs.write_text(
+        "# NX custom directories: one folder per line; NX reads startup\\ (menus, ribbons) and application\\\n"
+        "# (dialogs, the launcher) under each. Point UGII_CUSTOM_DIRECTORY_FILE at this file, or copy the line below\n"
+        "# into the custom_dirs.dat the site already uses (UGII_CUSTOM_DIRECTORY_FILE, default\n"
+        "# %UGII_BASE_DIR%\\ugii\\menus\\custom_dirs.dat).\n"
+        f"{target}\n",
+        encoding="utf-8",
+    )
+
+    lines = [
+        "@echo off",
+        "rem The NX session's environment for BANxOpen Material Assignment. Call this from the script that starts NX,",
+        "rem or copy the lines into it, before NX starts. Each NX_ENV_* holds one module's standards folder itself.",
+        f"set UGII_CUSTOM_DIRECTORY_FILE={custom_dirs}",
+    ]
+    for module, variable in _standard_variables(target).items():
+        folder = target / "standards" / STANDARDS_FOLDERS.get(module, module)
+        if folder.is_dir():
+            lines.append(f"set {variable}={folder}")
+        else:
+            lines.append(f"rem set {variable}=<the {module} standards folder>")
+            warnings.append(f"No standards\\{folder.name}: set {variable} in nx_env.bat to the {module} folder.")
+    (target / "nx_env.bat").write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+
+    install = (
+        f"BANxOpen Material Assignment test folder: {target}\n"
+        "\n"
+        "1. custom_dirs.dat lists this folder. If the site already sets UGII_CUSTOM_DIRECTORY_FILE, add the folder's\n"
+        "   line to that file and drop the UGII_CUSTOM_DIRECTORY_FILE line from nx_env.bat.\n"
+        "2. Call nx_env.bat from the script that starts NX (or copy its set lines into it). It sets each module's\n"
+        "   NX_ENV_* variable to its standards folder; the tool stops with a message naming any that is not set.\n"
+        "3. Start NX. The BANxOpen ribbon tab and Materials > BA Assign Material... run\n"
+        "   application\\MaterialAssignment.py.\n"
+    )
+    (target / "INSTALL.txt").write_text(install, encoding="utf-8")
+    return install, warnings
 
 
 def _check_imports(lib: Path) -> None:
@@ -134,9 +197,9 @@ def _check_imports(lib: Path) -> None:
         raise BuildError("The built lib does not import cleanly:\n" + (result.stdout or result.stderr))
 
 
-def build(out: Path, config_from: Path | None, branches: tuple[str, ...] | None) -> tuple[Path, list[str]]:
+def build(out: Path, config_from: Path | None, branches: tuple[str, ...] | None) -> tuple[Path, str, list[str]]:
     sources = [_source(repo, package, branches) for repo, package in PACKAGES]
-    target = out / f"BANxOpen-MaterialAssignment-{datetime.now():%Y%m%d-%H%M}"
+    target = (out / f"BANxOpen-MaterialAssignment-{datetime.now():%Y%m%d-%H%M}").resolve()
     if target.exists():
         raise BuildError(f"{target} already exists.")
     try:
@@ -144,30 +207,36 @@ def build(out: Path, config_from: Path | None, branches: tuple[str, ...] | None)
         for source in sources:
             shutil.copytree(source.package_dir, target / "lib" / "banxopen" / source.package, ignore=IGNORED)
         if config_from is not None:
-            warnings += _copy_config(config_from, target)
+            warnings += _copy_standards(config_from, target / "standards")
+        install, session_warnings = _write_session_files(target)
+        warnings += session_warnings
         lines = [f"{s.repo.name}  {s.branch}  {s.commit}  banxopen.{s.package} {s.version}" for s in sources]
         (target / "VERSION.txt").write_text(f"Built {datetime.now():%Y-%m-%d %H:%M}\n" + "\n".join(lines) + "\n")
         _check_imports(target / "lib")
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
-    return target, warnings
+    return target, install, warnings
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build the Material Assignment test folder (set it as UGII_USER_DIR).")
+    parser = argparse.ArgumentParser(
+        description="Build the Material Assignment test folder (an NX custom directory, with its standards)."
+    )
     parser.add_argument("--out", type=Path, default=REPO / "dist", help="where the folder is created (default: dist)")
-    parser.add_argument("--config-from", type=Path, help="a UGII_USER_DIR whose SHEETMETAL and MATERIALS to copy in")
+    parser.add_argument(
+        "--config-from", type=Path, help="a folder holding MATERIALS and/or SHEETMETAL, copied into standards\\"
+    )
     parser.add_argument("--any-branch", action="store_true", help="allow repos on other branches (development only)")
     args = parser.parse_args()
     try:
-        target, warnings = build(args.out, args.config_from, None if args.any_branch else ALLOWED_BRANCHES)
+        target, install, warnings = build(args.out, args.config_from, None if args.any_branch else ALLOWED_BRANCHES)
     except (BuildError, subprocess.CalledProcessError) as ex:
         print(f"Build failed: {ex}", file=sys.stderr)
         return 1
     for warning in warnings:
         print(f"Warning: {warning}")
-    print(f"Built {target}\nTesters set UGII_USER_DIR to that folder and restart NX.")
+    print(f"Built {target}\n\n{install}")
     return 0
 
 

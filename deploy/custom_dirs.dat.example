@@ -1,0 +1,11 @@
+# NX custom directories (UGII_CUSTOM_DIRECTORY_FILE; NX's default is %UGII_BASE_DIR%\ugii\menus\custom_dirs.dat).
+# One folder per line. NX reads startup\ (menus, ribbons) and application\ (dialogs, launchers) under each; each
+# BANxOpen launcher puts the lib\ folder beside its application\ folder on sys.path.
+#
+# Add one line per BANxOpen tool folder, after the site's existing entries:
+\\server\nx\BANxOpen\MaterialAssignment
+#
+# The standards are not listed here: each module's folder comes from its own variable, set for the NX session
+# (names in lib\banxopen\foundation\standards.json), e.g. in the script that starts NX:
+#   set NX_ENV_MATERIAL=\\server\nx\standards\MATERIALS
+#   set NX_ENV_SHEETMETAL=\\server\nx\standards\SHEETMETAL
