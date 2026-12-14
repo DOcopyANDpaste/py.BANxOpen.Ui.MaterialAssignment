@@ -285,7 +285,7 @@ Keep the `{...}` values. A describer's members can be overridden in a subclass p
 Build the folder from the four repos (each committed, on `ma-ship` or `main`):
 
 ```powershell
-.venv\Scripts\python scripts\build_test_folder.py --config-from "<folder holding MATERIALS and SHEETMETAL>"
+.venv\Scripts\python scripts\build_test_folder.py --config-from "<standards root holding MATERIAL and SHEETMETAL>"
 ```
 
 It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
@@ -295,35 +295,36 @@ It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
 | `application\` | `MaterialAssignment.py` (the launcher), the two `.dlx` files, `_attachments\MaterialAssignment.bmp` |
 | `startup\` | `BANxOpen_MaterialAssignment.men` (the "BA Assign Material..." button in the Materials menu), `rbn_banxopen.rtb` + `rbn_banxopen_materials.grb` (the BANxOpen ribbon tab) |
 | `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
-| `standards\MATERIALS\`, `standards\SHEETMETAL\` | the standards, copied from `--config-from` |
+| `standards\MATERIAL\`, `standards\SHEETMETAL\` | the standards root, copied from `--config-from` |
 | `custom_dirs.dat` | example listing this folder, for `UGII_CUSTOM_DIRECTORY_FILE` or to merge into the site's own |
-| `nx_env.bat` | example environment for the NX session: `UGII_CUSTOM_DIRECTORY_FILE`, `NX_ENV_MATERIAL`, `NX_ENV_SHEETMETAL` |
+| `nx_env.bat` | example environment for the NX session: `UGII_CUSTOM_DIRECTORY_FILE`, `STANDARDS_DIR` |
 | `INSTALL.txt` | the tester's steps (also printed by the build) |
 | `VERSION.txt` | the repo, branch, commit and version of each package |
 
 - **The build checks itself.** It refuses a repo with uncommitted changes, then imports every module from the built
   `lib` alone (NXOpen stood in for), so a missing file fails the build. It warns when the icon is missing. The
-  `NX_ENV_*` names in `nx_env.bat` are read from the built Foundation's `standards.json`, so they match what the code
-  reads.
+  root variable and folder names in `nx_env.bat` are read from the built Foundation's `standards.json`, so they match
+  what the code reads.
 - **Code is loaded through `custom_dirs.dat`.** NX finds the `.dlx` files in `application\` and reads `startup\` at
   start-up for every folder listed there. The launcher puts `<folder>\lib` first on `sys.path`, so no
   `UGII_PYTHONPATH` or path edit is needed. `UGII_USER_DIR` is not used, so the tester's personal NX settings still
   apply.
-- **Standards come from one variable per module**, set for the NX session: `NX_ENV_MATERIAL` holds the material
-  library folder (with its `*.xml` libraries and `material-library-rules.json`), `NX_ENV_SHEETMETAL` the sheet metal
-  folder (with `BA_NXOPEN_settings\sheetmetal-settings.json`). The variable names are configured in Foundation's
+- **Standards come from one root**, `STANDARDS_DIR`, set for the NX session and read through NX
+  (`Session.GetEnvironmentVariableValue`), with a folder per module under it: `MATERIAL\` holds the material
+  libraries (`*.xml` and `material-library-rules.json`), `SHEETMETAL\` the sheet metal settings
+  (`BA_NXOPEN_settings\sheetmetal-settings.json`). The variable and folder names are configured in Foundation's
   `standards.json`. There is no fallback: an unset variable stops the tool with a message naming it. The syslog names
   the library folder and the folder the code was loaded from.
 - **A real install** lists each tool folder in the site's `custom_dirs.dat`; `deploy\custom_dirs.dat.example` is a
   template, with the variable lines to add to the NX start script.
 - **To verify in NX** on the first test: that the menu button's `ACTIONS` runs the `.py` launcher, whether the ribbon
   tab appears by itself or has to be added once (Customize), that `#` comment lines in `custom_dirs.dat` are ignored,
-  and that `NX_ENV_*` set in the start script reach NX's Python. Alt+F8 → `MaterialAssignment.py` always works.
+  and what NX returns for `STANDARDS_DIR` (the syslog's `[verify]` lines). Alt+F8 → `MaterialAssignment.py` always works.
 
 ## Running from the repos (development)
 
 1. Put the repos' `src` folders on `UGII_PYTHONPATH`, list this repo's folder in `custom_dirs.dat` (so NX finds
-   `application\` and `startup\`), and set `NX_ENV_MATERIAL` and `NX_ENV_SHEETMETAL` to your standards folders. With no
+   `application\` and `startup\`), and set `STANDARDS_DIR` to your standards root. With no
    `lib` folder beside `application\`, the launcher leaves `sys.path` alone.
 2. Alt+F8, `application\MaterialAssignment.py`. With `BANXOPEN_DEV=1` the packages are reloaded on every run.
 

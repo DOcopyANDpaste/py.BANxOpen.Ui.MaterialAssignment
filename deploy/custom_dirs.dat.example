@@ -1,11 +1,17 @@
-# NX custom directories (UGII_CUSTOM_DIRECTORY_FILE; NX's default is %UGII_BASE_DIR%\ugii\menus\custom_dirs.dat).
-# One folder per line. NX reads startup\ (menus, ribbons) and application\ (dialogs, launchers) under each; each
+# Example of %USERPROFILE%\%ENV_LEVEL%\Designcenter\%NX_Version%\config\custom_dirs.dat
+# (the file UGII_CUSTOM_DIRECTORY_FILE names in the NX launch .bat). deploy_local.bat writes the real one, with
+# the paths fully expanded and without these comment lines (whether NX accepts "#" lines is not verified yet).
+#
+# One folder per line. NX reads startup\ (menus, ribbons) and application\ (dialogs, launchers) under each; the
 # BANxOpen launcher puts the lib\ folder beside its application\ folder on sys.path.
 #
-# Add one line per BANxOpen tool folder, after the site's existing entries:
-\\server\nx\BANxOpen\MaterialAssignment
+# 1. The site's own entries, if any: this file replaces the site's custom_dirs.dat, so they must be repeated here.
+#\\server\nx\2606\company_tools
 #
-# The standards are not listed here: each module's folder comes from its own variable, set for the NX session
-# (names in lib\banxopen\foundation\standards.json), e.g. in the script that starts NX:
-#   set NX_ENV_MATERIAL=\\server\nx\standards\MATERIALS
-#   set NX_ENV_SHEETMETAL=\\server\nx\standards\SHEETMETAL
+# 2. The BANxOpen root, expanded (here for USERPROFILE=C:\Users\jdoe, ENV_LEVEL=DEV, NX_Version=2606):
+C:\Users\jdoe\DEV\Designcenter\2606
+#
+# The standards are not listed here. Their root comes from one variable set in the launch .bat (banxopen_env.bat),
+# with a folder per module under it (names in lib\banxopen\foundation\standards.json):
+#   STANDARDS_DIR=C:\Users\jdoe\DEV\Designcenter\2606\standards
+#     MATERIAL\  SHEETMETAL\
