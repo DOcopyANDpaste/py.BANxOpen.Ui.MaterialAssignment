@@ -57,7 +57,41 @@ REQUIRED_SETTINGS = {"MATERIAL": ("material-library-rules.json",), "SHEETMETAL":
 """Module -> the config files its code requires in its settings folder."""
 STANDARDS_MAP = Path("lib") / "banxopen" / "foundation" / "standards.json"
 ICON = Path("_attachments") / "MaterialAssignment.bmp"
-IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc")
+SKIPPED_DIRS = frozenset({"__pycache__"})
+SKIPPED_SUFFIXES = frozenset({".pyc"})
+
+
+def _copy_file(source: Path, target: Path) -> None:
+    """The file's contents only. Not shutil.copy2: on Windows (Python 3.12) it copies with CopyFile2, which carries the
+    file's attributes (read-only) and alternate data streams (the "downloaded from the internet" mark a zip leaves) into
+    the build. Here the new file is a plain file that takes its permissions from the folder it is in."""
+    if target.is_dir():
+        target = target / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+def _copy_tree(source: Path, target: Path) -> None:
+    """A folder's files, contents only (`_copy_file`), into plain new folders; skips __pycache__ and *.pyc. Not
+    shutil.copytree, which copies each file with copy2 and each folder's attributes with copystat."""
+    target.mkdir(parents=True, exist_ok=True)
+    for item in sorted(source.iterdir()):
+        if item.is_dir():
+            if item.name not in SKIPPED_DIRS:
+                _copy_tree(item, target / item.name)
+        elif item.suffix.lower() not in SKIPPED_SUFFIXES:
+            _copy_file(item, target / item.name)
+
+
+def _running_elevated() -> bool:
+    """True when run "as administrator": what it creates is then owned by Administrators, which can leave a normal
+    user unable to change or delete it, depending on the folder's permissions."""
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())  # pyright: ignore[reportAttributeAccessIssue]
+    except (AttributeError, OSError):
+        return False
 
 
 class BuildError(Exception):
@@ -105,18 +139,17 @@ def _copy_tool_files(target: Path) -> list[str]:
     warnings: list[str] = []
     application = target / "application"
     application.mkdir(parents=True)
-    shutil.copy2(REPO / "application" / "MaterialAssignment.py", application)
+    _copy_file(REPO / "application" / "MaterialAssignment.py", application)
     for dlx in sorted((REPO / "application").glob("*.dlx")):
-        shutil.copy2(dlx, application)
+        _copy_file(dlx, application)
     attachments = REPO / "application" / "_attachments"
     for file in sorted(attachments.glob("*")) if attachments.is_dir() else []:
         if file.is_file() and file.suffix.lower() != ".md":
-            (application / "_attachments").mkdir(exist_ok=True)
-            shutil.copy2(file, application / "_attachments")
+            _copy_file(file, application / "_attachments" / file.name)
     if not (application / ICON).is_file():
         warnings.append(f"No {ICON}: the menu and ribbon button show no icon until it is added.")
-    shutil.copytree(REPO / "startup", target / "startup", ignore=IGNORED)
-    shutil.copy2(REPO / "deploy" / "deploy_local.bat", target)
+    _copy_tree(REPO / "startup", target / "startup")
+    _copy_file(REPO / "deploy" / "deploy_local.bat", target)
     return warnings
 
 
@@ -158,7 +191,7 @@ def _copy_module_folders(option: str, source: Path, into: Path, folders: dict[st
     """Each module's folder (as its standards.json section names it) from `source`; returns warnings."""
     copied = [name for name in folders.values() if (source / name).is_dir()]
     for name in copied:
-        shutil.copytree(source / name, into / name, ignore=IGNORED)
+        _copy_tree(source / name, into / name)
     missing = [f"{module} ({name})" for module, name in folders.items() if name not in copied]
     return [f"{option} {source} has no folder for {', '.join(missing)}."] if missing else []
 
@@ -196,7 +229,8 @@ def _write_install(target: Path, settings: Location, standards: Location) -> str
 
 
 def _check_imports(lib: Path) -> None:
-    """Every module, from the built lib alone: no site-packages, no editable installs, NXOpen stood in for."""
+    """Every module, from the built lib alone: no site-packages, no editable installs, NXOpen stood in for. -B: no
+    __pycache__ is written into the build."""
     check = (
         "import importlib, pathlib, sys\n"
         f"lib = pathlib.Path({str(lib)!r})\n"
@@ -214,7 +248,7 @@ def _check_imports(lib: Path) -> None:
         "print('\\n'.join(failed))\n"
         "sys.exit(1 if failed else 0)\n"
     )
-    result = subprocess.run([sys.executable, "-I", "-S", "-c", check], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", check], capture_output=True, text=True)
     if result.returncode != 0:
         raise BuildError("The built lib does not import cleanly:\n" + (result.stdout or result.stderr))
 
@@ -227,7 +261,7 @@ def build(out: Path, settings_from: Path | None, config_from: Path | None) -> tu
     try:
         warnings = _copy_tool_files(target)
         for source in sources:
-            shutil.copytree(source.package_dir, target / "lib" / "banxopen" / source.package, ignore=IGNORED)
+            _copy_tree(source.package_dir, target / "lib" / "banxopen" / source.package)
         settings, standards = _locations(target)
         if settings_from is not None:
             warnings += _copy_module_folders("--settings-from", settings_from, target / "settings", settings.folders)
@@ -270,6 +304,11 @@ def _run(args: argparse.Namespace) -> int:
     if sys.version_info[:2] != (3, 12):
         print(f"Build failed: needs Python 3.12 (NX 2606's), not {sys.version.split()[0]}. Run it with py -3.12.")
         return 1
+    if _running_elevated():
+        print(
+            "Warning: running as administrator, so the build will be owned by Administrators. Run it as yourself "
+            "(not elevated) to get folders you can change and delete normally."
+        )
     out = _output_folder(args.out)
     try:
         target, install, warnings = build(out, args.settings_from, args.config_from)

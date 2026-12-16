@@ -28,6 +28,12 @@ if not errorlevel 1 (
 echo Deploying %SOURCE%
 echo       to %TARGET%
 
+rem Files unzipped from a download carry Windows' "downloaded from the internet" mark and may be read-only, and
+rem robocopy copies both along. Clear them on the unzipped files first, so what lands in TARGET are plain files that
+rem take their permissions from TARGET. Nothing here sets or limits access.
+attrib -R "%SOURCE%\*" /S /D >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%SOURCE%' -Recurse -File | Unblock-File" >nul 2>&1
+
 rem Everything, copied over; files already in TARGET that the zip does not have are kept.
 robocopy "%SOURCE%" "%TARGET%" /E /XF "%~nx0" *.pyc /XD __pycache__ /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo Copying failed. & goto :done)
