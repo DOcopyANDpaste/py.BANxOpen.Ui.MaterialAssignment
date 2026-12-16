@@ -299,6 +299,7 @@ the window closes. It creates `<output folder>\BANxOpen-MaterialAssignment-<date
 | `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
 | `settings\<module>\` | config files, copied from `--settings-from`; they go into `%UGII_SITE_DIR%\Settings\` |
 | `standards\<module>\` | standard files, copied from `--config-from`; `STANDARDS_DIR` points here |
+| `deploy_local.bat` | copies `application\`, `startup\` and `lib\` into the folder set at its top (`TARGET`) |
 | `INSTALL.txt` | the steps (also printed by the build) |
 | `VERSION.txt` | each package's version and the folder it was built from |
 
@@ -317,7 +318,7 @@ set `STANDARDS_DIR` in your NX launch `.bat`.
 - **Two locations, each read through NX** (`Session.GetEnvironmentVariableValue`), with a folder per module:
   - **settings** (config files) in `%UGII_SITE_DIR%\Settings\`: `MATERIAL\material-library-rules.json` (required),
     `SHEETMETAL\sheetmetal-settings.json` (required) and `bead-settings.json` (optional). `UGII_SITE_DIR` is the
-    site's own, so `nx_env.bat` does not set it; copy `settings\*` into it, or let `deploy\deploy_local.bat` do it.
+    site's own; copy `settings\*` into it by hand.
   - **standards** (standard files) in `%STANDARDS_DIR%\`: `MATERIAL\` the material libraries (`*.xml`),
     `SHEETMETAL\` the sheet metal standards file and bead workbooks.
 

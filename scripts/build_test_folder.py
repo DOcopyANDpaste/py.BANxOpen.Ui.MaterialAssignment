@@ -12,6 +12,7 @@ the window closes. The folder:
       lib\\banxopen\\    foundation, materials, sheetmetal, ui_material_assignment (each repo's src)
       settings\\<module settings folder>\\    config files, from --settings-from; they go to %UGII_SITE_DIR%\\Settings
       standards\\<module standards folder>\\  standard files, from --config-from; for %STANDARDS_DIR%
+      deploy_local.bat copies application\\, startup\\ and lib\\ into the folder set at its top
       INSTALL.txt      what to do with them
       VERSION.txt      each package's version and source folder
 
@@ -114,6 +115,7 @@ def _copy_tool_files(target: Path) -> list[str]:
     if not (application / ICON).is_file():
         warnings.append(f"No {ICON}: the menu and ribbon button show no icon until it is added.")
     shutil.copytree(REPO / "startup", target / "startup", ignore=IGNORED)
+    shutil.copy2(REPO / "deploy" / "deploy_local.bat", target)
     return warnings
 
 
@@ -176,8 +178,9 @@ def _write_install(target: Path, settings: Location, standards: Location) -> str
     install = (
         f"BANxOpen Material Assignment test folder: {target}\n"
         "\n"
-        "1. Add this folder, on a line of its own, to the custom_dirs.dat your NX launch .bat points\n"
-        "   UGII_CUSTOM_DIRECTORY_FILE at. NX then loads startup\\ and application\\ from it.\n"
+        "1. Set TARGET at the top of deploy_local.bat, close NX, and double-click it: it copies application\\,\n"
+        "   startup\\ and lib\\ there. TARGET must be listed in the custom_dirs.dat your NX launch .bat points\n"
+        "   UGII_CUSTOM_DIRECTORY_FILE at; NX then loads startup\\ and application\\ from it.\n"
         f"2. Copy each folder in settings\\ into {settings_root}\\ (the config files; keep any already there).\n"
         f"3. Copy each folder in standards\\ into %{standards.variable}%\\, or point {standards.variable}\n"
         "   at standards\\.\n"

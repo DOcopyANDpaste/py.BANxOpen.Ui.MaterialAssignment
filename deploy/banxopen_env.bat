@@ -1,7 +1,7 @@
 @echo off
 rem ---------------------------------------------------------------------------------------------------------------
-rem BANxOpen: the one place the folder settings live. Both deploy_local.bat and the NX launch .bat call this, so they
-rem always agree on where the tools, the settings and the standards are.
+rem BANxOpen: the folder settings for the NX launch .bat (see launch_nx_lines.bat), so it knows where the tools, the
+rem settings and the standards are. deploy_local.bat does not use it: its TARGET is set in the file itself.
 rem
 rem     call "%~dp0banxopen_env.bat"
 rem
@@ -14,7 +14,7 @@ if not defined NX_Version set "NX_Version=2606"
 rem The custom directory: application\, lib\, startup\, config\ (custom_dirs.dat lists this folder).
 set "BANXOPEN_ROOT=%USERPROFILE%\%ENV_LEVEL%\Designcenter\%NX_Version%"
 
-rem The file NX reads its custom directories from (written by deploy_local.bat).
+rem The file NX reads its custom directories from (kept by hand; deploy\custom_dirs.dat.example is a template).
 set "UGII_CUSTOM_DIRECTORY_FILE=%BANXOPEN_ROOT%\config\custom_dirs.dat"
 
 rem Optional: the site's own custom_dirs.dat. Its entries are copied into ours, because ours replaces it.

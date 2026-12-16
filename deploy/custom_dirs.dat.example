@@ -1,6 +1,6 @@
 # Example of %USERPROFILE%\%ENV_LEVEL%\Designcenter\%NX_Version%\config\custom_dirs.dat
-# (the file UGII_CUSTOM_DIRECTORY_FILE names in the NX launch .bat). deploy_local.bat writes the real one, with
-# the paths fully expanded and without these comment lines (whether NX accepts "#" lines is not verified yet).
+# (the file UGII_CUSTOM_DIRECTORY_FILE names in the NX launch .bat). Keep the real one by hand, with the
+# paths fully expanded, and without these comment lines (whether NX accepts "#" lines is not verified yet).
 #
 # One folder per line. NX reads startup\ (menus, ribbons) and application\ (dialogs, launchers) under each; the
 # BANxOpen launcher puts the lib\ folder beside its application\ folder on sys.path.
