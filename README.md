@@ -299,7 +299,7 @@ the window closes. It creates `<output folder>\BANxOpen-MaterialAssignment-<date
 | `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
 | `settings\<module>\` | config files, copied from `--settings-from`; they go into `%UGII_SITE_DIR%\Settings\` |
 | `standards\<module>\` | standard files, copied from `--config-from`; `STANDARDS_DIR` points here |
-| `deploy_local.bat` | copies `application\`, `startup\` and `lib\` into the folder set at its top (`TARGET`) |
+| `deploy_local.bat` | copies everything in the folder into the folder set at its top (`TARGET`); add your `config\custom_dirs.dat` before zipping |
 | `INSTALL.txt` | the steps (also printed by the build) |
 | `VERSION.txt` | each package's version and the folder it was built from |
 

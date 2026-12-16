@@ -1,23 +1,21 @@
 @echo off
 rem ---------------------------------------------------------------------------------------------------------------
-rem BANxOpen deploy: copies this folder's application\, startup\ and lib\ into TARGET. Nothing else: no settings,
-rem no standards, no custom_dirs.dat, no environment variables.
+rem BANxOpen deploy: copies everything in this folder into TARGET: application\, startup\, lib\, config\ (with your
+rem custom_dirs.dat), VERSION.txt, and anything else you put in the zip. Only this file itself is left out.
 rem
-rem Unzip the build, then double-click this file (it sits in the build folder). Set TARGET below first.
+rem Unzip, set TARGET below, close NX, then double-click this file.
 rem ---------------------------------------------------------------------------------------------------------------
 setlocal EnableExtensions
 
-rem ---- Enter the folder to deploy to (the one your custom_dirs.dat lists). ----
+rem ---- Enter the folder to deploy to. ----
 set "TARGET=%USERPROFILE%\DEV\Designcenter\2606"
 
 set "SOURCE=%~dp0"
 if "%SOURCE:~-1%"=="\" set "SOURCE=%SOURCE:~0,-1%"
 
-for %%F in (application startup lib) do (
-    if not exist "%SOURCE%\%%F\" (
-        echo %SOURCE% has no %%F\ folder: run this from the unzipped build folder.
-        goto :done
-    )
+if not exist "%SOURCE%\application\" (
+    echo %SOURCE% has no application\ folder: run this from the unzipped build folder.
+    goto :done
 )
 
 rem NX keeps loaded menus and Python modules until it restarts.
@@ -30,11 +28,9 @@ if not errorlevel 1 (
 echo Deploying %SOURCE%
 echo       to %TARGET%
 
-rem application\ and startup\: copied over; other tools' files there are kept.
-for %%F in (application startup) do (
-    robocopy "%SOURCE%\%%F" "%TARGET%\%%F" /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP >nul
-    if errorlevel 8 (echo Copying %%F\ failed. & goto :done)
-)
+rem Everything, copied over; files already in TARGET that the zip does not have are kept.
+robocopy "%SOURCE%" "%TARGET%" /E /XF "%~nx0" *.pyc /XD __pycache__ /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 (echo Copying failed. & goto :done)
 
 rem lib\banxopen\<package>: each mirrored, so a module removed from the build does not linger.
 for /D %%P in ("%SOURCE%\lib\banxopen\*") do (
@@ -42,7 +38,6 @@ for /D %%P in ("%SOURCE%\lib\banxopen\*") do (
     if errorlevel 8 (echo Copying lib\banxopen\%%~nxP failed. & goto :done)
 )
 
-if exist "%SOURCE%\VERSION.txt" copy /Y "%SOURCE%\VERSION.txt" "%TARGET%\VERSION.txt" >nul
 echo Done.
 
 :done
