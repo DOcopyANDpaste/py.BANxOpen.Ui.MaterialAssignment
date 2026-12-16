@@ -282,13 +282,15 @@ Keep the `{...}` values. A describer's members can be overridden in a subclass p
 
 ## Deploying for testing: one custom directory, its settings and its standards
 
-Build the folder from the four repos (each committed, on `ma-ship` or `main`):
+Download the four repos as zips and unpack them side by side. The `<repo>-main` folder names GitHub gives are fine,
+and no git history is needed. Then run the build with Python 3.12, or double-click it:
 
 ```powershell
-.venv\Scripts\python scripts\build_test_folder.py --settings-from "<Settings folder>" --config-from "<standards root>"
+py -3.12 scripts\build_test_folder.py --settings-from "<Settings folder>" --config-from "<standards root>"
 ```
 
-It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
+It asks for the output folder; Enter keeps `DEFAULT_OUT`, set near the top of the script. It waits for Enter before
+the window closes. It creates `<output folder>\BANxOpen-MaterialAssignment-<date>-<time>\`:
 
 | Folder / file | Holds |
 |---|---|
@@ -297,13 +299,15 @@ It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
 | `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
 | `settings\<module>\` | config files, copied from `--settings-from`; they go into `%UGII_SITE_DIR%\Settings\` |
 | `standards\<module>\` | standard files, copied from `--config-from`; `STANDARDS_DIR` points here |
-| `custom_dirs.dat` | example listing this folder, for `UGII_CUSTOM_DIRECTORY_FILE` or to merge into the site's own |
-| `nx_env.bat` | example environment for the NX session: `UGII_CUSTOM_DIRECTORY_FILE`, `STANDARDS_DIR` |
-| `INSTALL.txt` | the tester's steps (also printed by the build) |
-| `VERSION.txt` | the repo, branch, commit and version of each package |
+| `INSTALL.txt` | the steps (also printed by the build) |
+| `VERSION.txt` | each package's version and the folder it was built from |
 
-- **The build checks itself.** It refuses a repo with uncommitted changes, then imports every module from the built
-  `lib` alone (NXOpen stood in for), so a missing file fails the build. It warns when the icon is missing. The
+It writes no `custom_dirs.dat` and sets no environment variables. You add the folder to your own `custom_dirs.dat` and
+set `STANDARDS_DIR` in your NX launch `.bat`.
+
+- **The build checks itself.** It finds each repo folder by name, with or without the zip's `-<branch>` suffix, and
+  stops if one is missing or there are two. It then imports every module from the built `lib` alone (NXOpen stood in
+  for), so a missing file fails the build. It warns when the icon is missing. The
   variables and folder names are read from the built Foundation's `standards.json`, so they match what the code reads,
   and it warns when a required config file is missing.
 - **Code is loaded through `custom_dirs.dat`.** NX finds the `.dlx` files in `application\` and reads `startup\` at
