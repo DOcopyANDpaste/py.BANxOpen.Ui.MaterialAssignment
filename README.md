@@ -280,12 +280,12 @@ Text lives with whatever produces it. The dialog shows a library's message as-is
 Keep the `{...}` values. A describer's members can be overridden in a subclass passed to `MaterialEngine.create`,
 `SheetMetalServices.create` or `AssignmentSession`.
 
-## Deploying for testing: one custom directory and its standards
+## Deploying for testing: one custom directory, its settings and its standards
 
 Build the folder from the four repos (each committed, on `ma-ship` or `main`):
 
 ```powershell
-.venv\Scripts\python scripts\build_test_folder.py --config-from "<standards root holding MATERIAL and SHEETMETAL>"
+.venv\Scripts\python scripts\build_test_folder.py --settings-from "<Settings folder>" --config-from "<standards root>"
 ```
 
 It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
@@ -295,7 +295,8 @@ It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
 | `application\` | `MaterialAssignment.py` (the launcher), the two `.dlx` files, `_attachments\MaterialAssignment.bmp` |
 | `startup\` | `BANxOpen_MaterialAssignment.men` (the "BA Assign Material..." button in the Materials menu), `rbn_banxopen.rtb` + `rbn_banxopen_materials.grb` (the BANxOpen ribbon tab) |
 | `lib\banxopen\` | `foundation`, `materials`, `sheetmetal`, `ui_material_assignment`, copied from each repo's `src` |
-| `standards\MATERIAL\`, `standards\SHEETMETAL\` | the standards root, copied from `--config-from` |
+| `settings\<module>\` | config files, copied from `--settings-from`; they go into `%UGII_SITE_DIR%\Settings\` |
+| `standards\<module>\` | standard files, copied from `--config-from`; `STANDARDS_DIR` points here |
 | `custom_dirs.dat` | example listing this folder, for `UGII_CUSTOM_DIRECTORY_FILE` or to merge into the site's own |
 | `nx_env.bat` | example environment for the NX session: `UGII_CUSTOM_DIRECTORY_FILE`, `STANDARDS_DIR` |
 | `INSTALL.txt` | the tester's steps (also printed by the build) |
@@ -303,28 +304,32 @@ It creates `dist\BANxOpen-MaterialAssignment-<date>-<time>\`:
 
 - **The build checks itself.** It refuses a repo with uncommitted changes, then imports every module from the built
   `lib` alone (NXOpen stood in for), so a missing file fails the build. It warns when the icon is missing. The
-  root variable and folder names in `nx_env.bat` are read from the built Foundation's `standards.json`, so they match
-  what the code reads.
+  variables and folder names are read from the built Foundation's `standards.json`, so they match what the code reads,
+  and it warns when a required config file is missing.
 - **Code is loaded through `custom_dirs.dat`.** NX finds the `.dlx` files in `application\` and reads `startup\` at
   start-up for every folder listed there. The launcher puts `<folder>\lib` first on `sys.path`, so no
   `UGII_PYTHONPATH` or path edit is needed. `UGII_USER_DIR` is not used, so the tester's personal NX settings still
   apply.
-- **Standards come from one root**, `STANDARDS_DIR`, set for the NX session and read through NX
-  (`Session.GetEnvironmentVariableValue`), with a folder per module under it: `MATERIAL\` holds the material
-  libraries (`*.xml` and `material-library-rules.json`), `SHEETMETAL\` the sheet metal settings
-  (`BA_NXOPEN_settings\sheetmetal-settings.json`). The variable and folder names are configured in Foundation's
-  `standards.json`. There is no fallback: an unset variable stops the tool with a message naming it. The syslog names
-  the library folder and the folder the code was loaded from.
+- **Two locations, each read through NX** (`Session.GetEnvironmentVariableValue`), with a folder per module:
+  - **settings** (config files) in `%UGII_SITE_DIR%\Settings\`: `MATERIAL\material-library-rules.json` (required),
+    `SHEETMETAL\sheetmetal-settings.json` (required) and `bead-settings.json` (optional). `UGII_SITE_DIR` is the
+    site's own, so `nx_env.bat` does not set it; copy `settings\*` into it, or let `deploy\deploy_local.bat` do it.
+  - **standards** (standard files) in `%STANDARDS_DIR%\`: `MATERIAL\` the material libraries (`*.xml`),
+    `SHEETMETAL\` the sheet metal standards file and bead workbooks.
+
+  The variables and folder names are configured in Foundation's `standards.json`, and a module's folder may be named
+  differently in each location. There is no fallback: an unset variable or a missing required file stops the tool
+  with a message naming it. The syslog names the folders used and the folder the code was loaded from.
 - **A real install** lists each tool folder in the site's `custom_dirs.dat`; `deploy\custom_dirs.dat.example` is a
   template, with the variable lines to add to the NX start script.
 - **To verify in NX** on the first test: that the menu button's `ACTIONS` runs the `.py` launcher, whether the ribbon
   tab appears by itself or has to be added once (Customize), that `#` comment lines in `custom_dirs.dat` are ignored,
-  and what NX returns for `STANDARDS_DIR` (the syslog's `[verify]` lines). Alt+F8 → `MaterialAssignment.py` always works.
+  and what NX returns for `STANDARDS_DIR` and `UGII_SITE_DIR` (the syslog's `[verify]` lines). Alt+F8 → `MaterialAssignment.py` always works.
 
 ## Running from the repos (development)
 
 1. Put the repos' `src` folders on `UGII_PYTHONPATH`, list this repo's folder in `custom_dirs.dat` (so NX finds
-   `application\` and `startup\`), and set `STANDARDS_DIR` to your standards root. With no
+   `application\` and `startup\`), set `STANDARDS_DIR` to your standards root, and put the config files in `%UGII_SITE_DIR%\Settings\`. With no
    `lib` folder beside `application\`, the launcher leaves `sys.path` alone.
 2. Alt+F8, `application\MaterialAssignment.py`. With `BANXOPEN_DEV=1` the packages are reloaded on every run.
 

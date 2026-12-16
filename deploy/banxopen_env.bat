@@ -1,7 +1,7 @@
 @echo off
 rem ---------------------------------------------------------------------------------------------------------------
 rem BANxOpen: the one place the folder settings live. Both deploy_local.bat and the NX launch .bat call this, so they
-rem always agree on where the tools and the standards are.
+rem always agree on where the tools, the settings and the standards are.
 rem
 rem     call "%~dp0banxopen_env.bat"
 rem
@@ -20,8 +20,16 @@ set "UGII_CUSTOM_DIRECTORY_FILE=%BANXOPEN_ROOT%\config\custom_dirs.dat"
 rem Optional: the site's own custom_dirs.dat. Its entries are copied into ours, because ours replaces it.
 rem set "BANXOPEN_SITE_CUSTOM_DIRS=\\server\nx\%NX_Version%\custom_dirs.dat"
 
-rem Standards: one root, a folder per module under it (%STANDARDS_DIR%\MATERIAL, %STANDARDS_DIR%\SHEETMETAL). The
-rem variable and folder names are as lib\banxopen\foundation\standards.json names them. The tools read it through NX
-rem (Session.GetEnvironmentVariableValue), so it only has to be set for the NX session.
-rem Local testing keeps the standards under the root; point it at a share for a shared setup.
+rem Two locations, each a root with a folder per module under it. The variables and folder names are as
+rem lib\banxopen\foundation\standards.json names them (its "settings" and "standards" sections; a module's folder may
+rem be named differently in each). The tools read both variables through NX (Session.GetEnvironmentVariableValue), so
+rem they only have to be set for the NX session.
+rem
+rem Settings (config files: material-library-rules.json, sheetmetal-settings.json, bead-settings.json):
+rem   %UGII_SITE_DIR%\Settings\<module folder>. UGII_SITE_DIR is NX's own site folder and is NOT set here: it comes
+rem   from the NX launch .bat as the site has it.
+if defined UGII_SITE_DIR set "BANXOPEN_SETTINGS_DIR=%UGII_SITE_DIR%\Settings"
+rem
+rem Standards (standard files: material libraries, the sheet metal standards file, bead workbooks):
+rem   %STANDARDS_DIR%\<module folder>. Local testing keeps them under the root; point it at a share for a shared setup.
 if not defined STANDARDS_DIR set "STANDARDS_DIR=%BANXOPEN_ROOT%\standards"

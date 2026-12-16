@@ -11,7 +11,8 @@
 # 2. The BANxOpen root, expanded (here for USERPROFILE=C:\Users\jdoe, ENV_LEVEL=DEV, NX_Version=2606):
 C:\Users\jdoe\DEV\Designcenter\2606
 #
-# The standards are not listed here. Their root comes from one variable set in the launch .bat (banxopen_env.bat),
-# with a folder per module under it (names in lib\banxopen\foundation\standards.json):
-#   STANDARDS_DIR=C:\Users\jdoe\DEV\Designcenter\2606\standards
+# Settings and standards are not listed here. Each comes from a variable read through NX, with a folder per module
+# under it (names in lib\banxopen\foundation\standards.json):
+#   %UGII_SITE_DIR%\Settings\MATERIAL\, SHEETMETAL\    config files (the site's UGII_SITE_DIR)
+#   STANDARDS_DIR=C:\Users\jdoe\DEV\Designcenter\2606\standards   standard files (set in banxopen_env.bat)
 #     MATERIAL\  SHEETMETAL\
